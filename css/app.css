@@ -396,3 +396,68 @@ input:focus, select:focus, textarea:focus { outline: none; border-color: var(--a
   .kpi-card { grid-column: span 12 !important; }
   .form-grid { grid-template-columns: 1fr; }
 }
+
+/* Reconciliation bar */
+.recon-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px 16px;
+  padding: 10px 14px;
+  margin: 10px 0 14px;
+  border-radius: 12px;
+  border: 1px solid var(--border);
+  background: var(--surface-soft);
+  font-size: 0.84rem;
+}
+.recon-bar[data-status="ok"] { border-color: rgba(88, 166, 125, 0.35); background: var(--green-soft); }
+.recon-bar[data-status="shortage"] { border-color: rgba(207, 107, 119, 0.4); background: var(--rose-soft); }
+.recon-bar[data-status="surplus"] { border-color: rgba(207, 160, 82, 0.35); background: var(--amber-soft); }
+.recon-msg { color: var(--text-soft); flex: 1; min-width: 180px; }
+.recon-meta { color: var(--text-dim); font-size: 0.78rem; }
+
+/* Christmas festive effect (Nov–Jan) */
+.xmas-on .brand-badge {
+  background: linear-gradient(135deg, #c41e3a, #0b6b3a);
+  box-shadow: 0 0 12px rgba(196, 30, 58, 0.45);
+}
+.xmas-on .topbar {
+  position: relative;
+}
+.xmas-garland {
+  position: fixed;
+  top: 0;
+  left: 0;
+  right: 0;
+  height: 8px;
+  z-index: 50;
+  pointer-events: none;
+  background: repeating-linear-gradient(
+    90deg,
+    #c41e3a 0 14px,
+    #0b6b3a 14px 28px,
+    #f0c14b 28px 36px,
+    #0b6b3a 36px 50px,
+    #c41e3a 50px 64px
+  );
+  box-shadow: 0 2px 8px rgba(0,0,0,0.25);
+}
+.xmas-flake {
+  position: fixed;
+  top: -12px;
+  color: #e8f1ff;
+  font-size: 14px;
+  opacity: 0.75;
+  pointer-events: none;
+  z-index: 49;
+  animation: xmas-fall linear infinite;
+  text-shadow: 0 0 6px rgba(255,255,255,0.5);
+}
+@keyframes xmas-fall {
+  0% { transform: translateY(-10px) rotate(0deg); opacity: 0; }
+  10% { opacity: 0.8; }
+  90% { opacity: 0.7; }
+  100% { transform: translateY(105vh) rotate(360deg); opacity: 0; }
+}
+.xmas-on .btn.emerald { box-shadow: 0 0 0 1px rgba(11, 107, 58, 0.25); }
+.xmas-on .kpi-card[data-accent="emerald"] { box-shadow: inset 0 0 0 1px rgba(88, 166, 125, 0.2); }

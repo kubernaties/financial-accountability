@@ -1,5 +1,5 @@
 import { state, commit, defaultCards, replaceAllState, softDeleteEntity, logAudit, saveLocal } from "./store.js";
-import { computeBoardMetrics, evaluateFormula, interpolateSubtitle, fmtMoney } from "./engine.js";
+import { computeBoardMetrics, computeReconciliation, evaluateFormula, interpolateSubtitle, fmtMoney } from "./engine.js";
 import {
   openEntryModal,
   openFormulaCardModal,
@@ -75,6 +75,7 @@ export function renderApp() {
 function renderDashboardView(board, metrics) {
   const boardCfg = state.boards[board];
   const openEntries = state.entries.filter(e => e.board === board && !e.closedId && !e.deletedAt).slice(0, 12);
+  const recon = computeReconciliation(board);
 
   const visibleCards = boardCfg.cards.filter(c => {
     if (editLayoutMode) return true;
@@ -96,6 +97,25 @@ function renderDashboardView(board, metrics) {
       `).join("")}
       <button class="btn sm" id="btn-custom-entry">+ Custom Entry</button>
       <span style="margin-left:auto" class="pill">Today's Vouchers: <strong>${metrics.todayVouchers}</strong></span>
+    </div>
+
+    
+    <div class="recon-bar" data-status="${recon.status}">
+      <div class="recon-status">
+        ${recon.status === "ok"
+          ? `<span class="pill" style="background:var(--green-soft);color:var(--green)">✓ Fully accounted</span>`
+          : recon.status === "shortage"
+            ? `<span class="pill" style="background:var(--rose-soft);color:var(--rose)">⚠ Shortage ${fmtMoney(Math.abs(recon.gap))}</span>`
+            : `<span class="pill" style="background:var(--amber-soft);color:var(--amber)">Surplus ${fmtMoney(recon.gap)}</span>`}
+      </div>
+      <div class="recon-msg">${recon.message}</div>
+      <div class="recon-meta">
+        Total Income <strong>${fmtMoney(metrics.income)}</strong>
+        · Expenses <strong>${fmtMoney(metrics.expenses)}</strong>
+        · Remaining <strong>${fmtMoney(metrics.remainingBalance ?? (metrics.income - metrics.expenses))}</strong>
+        · Liquid <strong>${fmtMoney(metrics.totalLiquid)}</strong>
+        · Holds <strong>${fmtMoney(metrics.peopleOweMe)}</strong>
+      </div>
     </div>
 
     <div class="kpi-grid" id="kpi-grid">

@@ -10,7 +10,15 @@ import {
   restoreVersion,
   softDeleteEntity
 } from "./store.js";
-import { computeBoardMetrics, evaluateFormula, FORMULA_VARIABLES, fmtMoney, functionOpenTotal } from "./engine.js";
+import {
+  computeBoardMetrics,
+  computeFunctionDashboard,
+  computeReconciliation,
+  evaluateFormula,
+  FORMULA_VARIABLES,
+  fmtMoney,
+  functionOpenTotal
+} from "./engine.js";
 import * as Sync from "./services/github-sync.js";
 
 export { activeFunctions, allFunctions, activeHeadings };
@@ -671,16 +679,17 @@ export function openManageFunctionsModal() {
                   <td>${f.entryType || "—"}</td>
                   <td>${f.affectsBalance || "personal"}</td>
                   <td>
+                    ${f.kind === "system" ? `<span class="pill" title="Protected system function">Protected On</span>` : `
                     <label style="display:flex;align-items:center;gap:6px;cursor:pointer">
                       <input type="checkbox" data-fn-toggle="${f.id}" ${f.enabled !== false && !f.deletedAt ? "checked" : ""} ${f.deletedAt ? "disabled" : ""}>
                       ${f.enabled !== false && !f.deletedAt ? "On" : "Off"}
-                    </label>
+                    </label>`}
                   </td>
                   <td>${fmtMoney(total)}</td>
                   <td style="white-space:nowrap">
                     <button class="btn sm" data-fn-details="${f.id}">Details</button>
-                    <button class="btn sm" data-fn-edit="${f.id}">Edit</button>
-                    ${!f.deletedAt ? `<button class="btn sm danger" data-fn-del="${f.id}">Delete</button>` : ""}
+                    <button class="btn sm" data-fn-edit="${f.id}">${f.kind === "system" ? "Rename" : "Edit"}</button>
+                    ${!f.deletedAt && f.kind !== "system" ? `<button class="btn sm danger" data-fn-del="${f.id}">Archive</button>` : ""}
                   </td>
                 </tr>
               `;
@@ -700,6 +709,11 @@ export function openManageFunctionsModal() {
     cb.onchange = () => {
       const f = state.functions.find(x => x.id === cb.dataset.fnToggle);
       if (!f) return;
+      if (f.kind === "system") {
+        showToast("Protected system functions cannot be disabled", "error");
+        openManageFunctionsModal();
+        return;
+      }
       const before = JSON.parse(JSON.stringify(f));
       pushVersion(f, "toggle-enabled");
       f.enabled = cb.checked;
@@ -722,7 +736,12 @@ export function openManageFunctionsModal() {
   });
   document.querySelectorAll("[data-fn-del]").forEach(btn => {
     btn.onclick = () => {
-      if (!confirm("Soft-delete this function? History is kept forever and you can restore later.")) return;
+      const f = state.functions.find(x => x.id === btn.dataset.fnDel);
+      if (f?.kind === "system") {
+        showToast("Protected system functions cannot be archived or deleted", "error");
+        return;
+      }
+      if (!confirm("Archive this function? History is kept forever and you can restore later.")) return;
       softDeleteEntity(state.functions, btn.dataset.fnDel, "function", board);
       openManageFunctionsModal();
     };
@@ -752,31 +771,33 @@ function escapeHtml(s) {
 
 export function openEditFunctionModal(existing = null) {
   const board = state.activeBoard;
+  const isProtected = existing?.kind === "system";
   const otherFns = allFunctions(board).filter(f => !f.deletedAt && (!existing || f.id !== existing.id));
   const links = existing?.links || [];
 
   openModal(`
     <div class="section-head">
-      <h3 class="section-title">${existing ? "Edit Function" : "Create Function"}</h3>
+      <h3 class="section-title">${existing ? (isProtected ? "Rename Protected Function" : "Edit Function") : "Create Function"}</h3>
       <button class="btn sm" id="ef-close">✕</button>
     </div>
+    ${isProtected ? `<p style="font-size:0.82rem;color:var(--amber);margin:0 0 10px">Protected system function — display name can be renamed, but type, balance impact, and core calculation rules cannot be changed.</p>` : ""}
     <form id="ef-form">
       <div class="form-grid">
         <div class="field full">
-          <label>Function Name (anything you want)</label>
+          <label>Display Name (anything you want)</label>
           <input type="text" name="name" required value="${escapeHtml(existing?.name || "")}" placeholder="e.g. Money to Give to Principal, Secondary Income…">
         </div>
         <div class="field">
-          <label>Entry Type Behavior</label>
-          <select name="entryType">
+          <label>Entry Type Behavior ${isProtected ? "(locked)" : ""}</label>
+          <select name="entryType" ${isProtected ? "disabled" : ""}>
             ${["income", "expense", "principal", "transfer", "change", "custom"].map(t =>
               `<option value="${t}" ${(existing?.entryType || "custom") === t ? "selected" : ""}>${t}</option>`
             ).join("")}
           </select>
         </div>
         <div class="field">
-          <label>Affects Balance</label>
-          <select name="affectsBalance">
+          <label>Affects Balance ${isProtected ? "(locked)" : ""}</label>
+          <select name="affectsBalance" ${isProtected ? "disabled" : ""}>
             <option value="personal" ${(existing?.affectsBalance || "personal") === "personal" ? "selected" : ""}>Personal available balance</option>
             <option value="separate" ${existing?.affectsBalance === "separate" ? "selected" : ""}>Separate balance (e.g. Principal money)</option>
             <option value="tracking" ${existing?.affectsBalance === "tracking" ? "selected" : ""}>Tracking only (no personal impact)</option>
@@ -846,14 +867,16 @@ export function openEditFunctionModal(existing = null) {
       const before = JSON.parse(JSON.stringify(existing));
       pushVersion(existing, "edit");
       existing.name = name;
-      existing.entryType = fd.get("entryType");
-      existing.affectsBalance = fd.get("affectsBalance");
-      existing.changeTarget = fd.get("changeTarget") || existing.changeTarget;
       existing.description = (fd.get("description") || "").trim();
-      existing.links = linksArr;
-      existing.enabled = !!fd.get("enabled");
+      if (!isProtected) {
+        existing.entryType = fd.get("entryType");
+        existing.affectsBalance = fd.get("affectsBalance");
+        existing.changeTarget = fd.get("changeTarget") || existing.changeTarget;
+        existing.links = linksArr;
+        existing.enabled = !!fd.get("enabled");
+      }
       existing.updatedAt = new Date().toISOString();
-      commit("Edited function", name, board, {
+      commit(isProtected ? "Renamed protected function" : "Edited function", name, board, {
         entityType: "function", entityId: existing.id, before, after: JSON.parse(JSON.stringify(existing))
       });
     } else {
@@ -947,10 +970,16 @@ export function openFunctionDetailsModal(functionId) {
   const f = state.functions.find(x => x.id === functionId);
   if (!f) return;
   const metrics = computeBoardMetrics(board);
-  const total = metrics.functionTotals?.[f.id] ?? functionOpenTotal(f.id, board);
-  const txs = state.entries
-    .filter(e => e.functionId === f.id || (!e.functionId && e.type === f.entryType && e.board === board))
-    .sort((a, b) => (b.date || "").localeCompare(a.date || ""));
+  const dash = computeFunctionDashboard(functionId, board) || {};
+  const total = dash.originalTotal ?? metrics.functionTotals?.[f.id] ?? functionOpenTotal(f.id, board);
+  const remaining = dash.remaining ?? total;
+  const settled = dash.settledOrPaid ?? 0;
+  const labels = dash.labels || { total: "Original Total", settled: "Settled", remaining: "Remaining" };
+  const txs = (dash.transactions && dash.transactions.length)
+    ? dash.transactions
+    : state.entries
+        .filter(e => e.functionId === f.id || (!e.functionId && e.type === f.entryType && e.board === board))
+        .sort((a, b) => (b.date || "").localeCompare(a.date || ""));
   const hist = state.audit.filter(a => a.entityId === f.id || (a.detail || "").includes(f.name)).slice(0, 40);
 
   openModal(`
@@ -959,12 +988,14 @@ export function openFunctionDetailsModal(functionId) {
       <button class="btn sm" id="fd-close">✕</button>
     </div>
     <div class="form-grid" style="margin-bottom:12px">
-      <div class="field"><label>Status</label><div>${f.deletedAt ? "Deleted" : (f.enabled === false ? "Disabled" : "Enabled")} · ${f.kind}</div></div>
-      <div class="field"><label>Open Total</label><div style="font-size:1.2rem;font-weight:700;color:var(--accent)">${fmtMoney(total)}</div></div>
+      <div class="field"><label>Status</label><div>${f.deletedAt ? "Archived" : (f.enabled === false ? "Disabled" : "Enabled")} · ${f.kind === "system" ? "Protected system" : "Custom"}</div></div>
+      <div class="field"><label>${labels.total}</label><div style="font-size:1.15rem;font-weight:700;color:var(--accent)">${fmtMoney(total)}</div></div>
+      <div class="field"><label>${labels.settled}</label><div style="font-size:1.05rem;font-weight:600">${fmtMoney(settled)}</div></div>
+      <div class="field"><label>${labels.remaining}</label><div style="font-size:1.15rem;font-weight:700;color:var(--green)">${fmtMoney(remaining)}</div></div>
       <div class="field"><label>Affects</label><div>${f.affectsBalance || "personal"}</div></div>
-      <div class="field"><label>Entry Type</label><div>${f.entryType}</div></div>
+      <div class="field"><label>Entry Type</label><div>${f.entryType}${f.kind === "system" ? " (locked)" : ""}</div></div>
       <div class="field full"><label>Description</label><div>${escapeHtml(f.description || "—")}</div></div>
-      <div class="field full"><label>Links</label><div>${
+      <div class="field full"><label>Links / calculation rules</label><div>${
         (f.links || []).length
           ? f.links.map(l => {
               const t = state.functions.find(x => x.id === l.targetId);

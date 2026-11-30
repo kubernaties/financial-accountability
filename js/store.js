@@ -145,8 +145,8 @@ export function defaultCards(board) {
   return [
     {
       id: `${board}-card-income`,
-      title: `${prefix} Income`,
-      subtitle: "Cash ৳{incomeCash} · Mobile ৳{incomeMobile}",
+      title: `${prefix} Income (Original Total)`,
+      subtitle: "Remains fixed · Cash ৳{incomeCash} · Mobile ৳{incomeMobile}",
       formula: "income",
       cols: 4,
       rows: 1,
@@ -161,7 +161,7 @@ export function defaultCards(board) {
       title: "Vouchers & Expenses",
       subtitle: "Today: {todayVouchers} vouchers · Total: {totalVouchers}",
       formula: "expenses",
-      cols: 4,
+      cols: 3,
       rows: 1,
       accent: "rose",
       format: "currency",
@@ -170,11 +170,23 @@ export function defaultCards(board) {
       functionId: `${board}-fn-expenses`
     },
     {
+      id: `${board}-card-remaining`,
+      title: "Remaining Balance",
+      subtitle: "Income − Expenses − Principal given",
+      formula: "remainingBalance",
+      cols: 3,
+      rows: 1,
+      accent: "violet",
+      format: "currency",
+      hidden: false,
+      autoHideZero: false
+    },
+    {
       id: `${board}-card-liquid`,
-      title: "Available Balance",
+      title: "Available Cash / Liquid",
       subtitle: "Cash ৳{cashInHand} · Mobile ৳{mobileBalance}",
       formula: "totalLiquid",
-      cols: 4,
+      cols: 3,
       rows: 1,
       accent: "sky",
       format: "currency",

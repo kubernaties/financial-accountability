@@ -6,7 +6,17 @@ const HISTORY_LIMIT = 5000; // generous permanent history
 export const uid = (prefix = "ID") =>
   `${prefix}-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6).toUpperCase()}`;
 
-export const todayStr = () => new Date().toISOString().slice(0, 10);
+// Local-date string (toISOString() gives the UTC date, which is "yesterday" in Bangladesh before 6am)
+export const todayStr = () => {
+  const d = new Date();
+  const p = n => String(n).padStart(2, "0");
+  return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}`;
+};
+
+export const escapeHtml = s =>
+  (s === null || s === undefined ? "" : String(s))
+    .replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;").replace(/'/g, "&#39;");
 
 /** Built-in system functions that map to classic entry types / balances */
 export function defaultFunctions(board) {
@@ -15,13 +25,13 @@ export function defaultFunctions(board) {
   return [
     {
       id: `${board}-fn-income`,
-      name: `${prefix} Income`,
+      name: `${prefix} Collection`,
       board,
       kind: "system",
       entryType: "income",
       enabled: true,
       affectsBalance: "personal", // personal | separate | tracking
-      description: "Money collected as income",
+      description: "Money collected into this institutional collection account",
       links: [],
       createdAt: new Date().toISOString(),
       updatedAt: new Date().toISOString(),
@@ -45,13 +55,13 @@ export function defaultFunctions(board) {
     },
     {
       id: `${board}-fn-principal`,
-      name: "Money to Give to Principal",
+      name: "Amount Handed Over",
       board,
       kind: "system",
       entryType: "principal",
       enabled: true,
       affectsBalance: "separate",
-      description: "Money that must be given to the Principal / Sir (not personal)",
+      description: "Money handed over to the Principal / institution from this collection",
       links: [],
       createdAt: new Date().toISOString(),
       updatedAt: new Date().toISOString(),
@@ -60,7 +70,7 @@ export function defaultFunctions(board) {
     },
     {
       id: `${board}-fn-hold`,
-      name: "Money on Hold",
+      name: "Pending Hold / Lent",
       board,
       kind: "system",
       entryType: "change",
@@ -76,7 +86,7 @@ export function defaultFunctions(board) {
     },
     {
       id: `${board}-fn-change-student`,
-      name: "Change to Student",
+      name: "Pending Return to Students",
       board,
       kind: "system",
       entryType: "change",
@@ -92,7 +102,7 @@ export function defaultFunctions(board) {
     },
     {
       id: `${board}-fn-change-principal`,
-      name: "Change to Principal",
+      name: "Pending Return to Principal",
       board,
       kind: "system",
       entryType: "change",
@@ -100,6 +110,21 @@ export function defaultFunctions(board) {
       enabled: true,
       affectsBalance: "tracking",
       description: "Pending change related to Principal",
+      links: [],
+      createdAt: new Date().toISOString(),
+      updatedAt: new Date().toISOString(),
+      deletedAt: null,
+      versions: []
+    },
+    {
+      id: `${board}-fn-held`,
+      name: "Money Held by Others",
+      board,
+      kind: "system",
+      entryType: "held",
+      enabled: true,
+      affectsBalance: "tracking",
+      description: "Collection money that someone is holding for you (still part of the collection, not in the cash drawer)",
       links: [],
       createdAt: new Date().toISOString(),
       updatedAt: new Date().toISOString(),
@@ -139,15 +164,86 @@ export function defaultFunctions(board) {
   ];
 }
 
+export function heldCard(board) {
+  return {
+    id: `${board}-card-held`,
+    title: "Money Held by Others",
+    subtitle: "Held ৳{heldGivenTotal} · Received back ৳{heldReleasedTotal} · Still with others",
+    formula: "heldOutstanding",
+    cols: 6,
+    rows: 1,
+    accent: "sky",
+    format: "currency",
+    hidden: false,
+    autoHideZero: false,
+    functionId: `${board}-fn-held`
+  };
+}
+
+export function holdMoneyAction(board) {
+  return {
+    id: `qa-${board}-hold`,
+    label: "Someone Holding Money",
+    color: "sky",
+    presetType: "held",
+    presetChannel: "cash",
+    functionId: `${board}-fn-held`
+  };
+}
+
+export function pendingReturnCard(board) {
+  return {
+    id: `${board}-card-pending`,
+    title: "Pending Returns (Given Out)",
+    subtitle: "Given ৳{pendingGivenTotal} · Returned ৳{pendingReturnedTotal} · Outstanding ৳{pendingReturnsTotal}",
+    formula: "pendingReturnsTotal",
+    cols: 6,
+    rows: 1,
+    accent: "amber",
+    format: "currency",
+    hidden: false,
+    autoHideZero: false
+  };
+}
+
+export function giveMoneyAction(board) {
+  return {
+    id: `qa-${board}-give`,
+    label: "Give Money (Pending Return)",
+    color: "amber",
+    presetType: "change",
+    presetChannel: "cash",
+    presetChangeTarget: "hold",
+    functionId: `${board}-fn-hold`
+  };
+}
+
+// Non-destructive migration: make sure each board has the dedicated card + quick action
+function ensurePendingFeatures(b, board) {
+  b.cards = (b.cards || []).filter(c => !(c.id === `${board}-card-change` && c.formula === "pendingReturnsTotal"));
+  if (!b.cards.some(c => c.id === `${board}-card-pending`)) {
+    const i = b.cards.findIndex(c => c.id === `${board}-card-remaining`);
+    b.cards.splice(i >= 0 ? i + 1 : b.cards.length, 0, pendingReturnCard(board));
+  }
+  b.quickActions = b.quickActions || [];
+  if (!b.quickActions.some(q => q.id === `qa-${board}-give`)) b.quickActions.push(giveMoneyAction(board));
+  if (!b.cards.some(c => c.id === `${board}-card-held`)) {
+    const i = b.cards.findIndex(c => c.id === `${board}-card-pending`);
+    b.cards.splice(i >= 0 ? i + 1 : b.cards.length, 0, heldCard(board));
+  }
+  if (!b.quickActions.some(q => q.id === `qa-${board}-hold`)) b.quickActions.push(holdMoneyAction(board));
+  return b;
+}
+
 export function defaultCards(board) {
   const isFine = board === "fine";
   const prefix = isFine ? "Fine" : "Main";
   return [
     {
       id: `${board}-card-income`,
-      title: `${prefix} Income (Original Total)`,
-      subtitle: "Remains fixed · Cash ৳{incomeCash} · Mobile ৳{incomeMobile}",
-      formula: "income",
+      title: `${prefix} Collection (Total)`,
+      subtitle: "Original total stays fixed · Cash ৳{collectionCash} · Mobile ৳{collectionMobile}",
+      formula: "collection",
       cols: 4,
       rows: 1,
       accent: "emerald",
@@ -171,9 +267,9 @@ export function defaultCards(board) {
     },
     {
       id: `${board}-card-remaining`,
-      title: "Remaining Balance",
-      subtitle: "Income − Expenses − Principal given",
-      formula: "remainingBalance",
+      title: "Available Balance",
+      subtitle: "Collection − Expenses − Pending − Handed Over",
+      formula: "availableBalance",
       cols: 3,
       rows: 1,
       accent: "violet",
@@ -183,7 +279,7 @@ export function defaultCards(board) {
     },
     {
       id: `${board}-card-liquid`,
-      title: "Available Cash / Liquid",
+      title: "Physical Liquid (Till)",
       subtitle: "Cash ৳{cashInHand} · Mobile ৳{mobileBalance}",
       formula: "totalLiquid",
       cols: 3,
@@ -195,7 +291,7 @@ export function defaultCards(board) {
     },
     {
       id: `${board}-card-principal`,
-      title: "Still to Give Principal",
+      title: "Still to Hand Over",
       subtitle: "Given: ৳{givenPrincipalTotal} (Cash ৳{givenPrincipalCash} · Mobile ৳{givenPrincipalMobile})",
       formula: "stillToGivePrincipal",
       cols: 6,
@@ -218,24 +314,16 @@ export function defaultCards(board) {
       hidden: false,
       autoHideZero: true
     },
-    {
-      id: `${board}-card-change`,
-      title: "Pending Change to Return",
-      subtitle: "Student ৳{changeToStudent} · Principal ৳{changeToPrincipal}",
-      formula: "changeToStudent + changeToPrincipal",
-      cols: 3,
-      rows: 1,
-      accent: "amber",
-      format: "currency",
-      hidden: false,
-      autoHideZero: true
-    }
+    pendingReturnCard(board),
+    heldCard(board)
   ];
 }
 
 export function defaultQuickActions(board) {
   if (board === "fine") {
     return [
+      giveMoneyAction("fine"),
+      holdMoneyAction("fine"),
       {
         id: "qa-fine-cash",
         label: "+ Collect Fine (Cash)",
@@ -277,6 +365,8 @@ export function defaultQuickActions(board) {
     ];
   }
   return [
+    giveMoneyAction("main"),
+    holdMoneyAction("main"),
     {
       id: "qa-main-collect",
       label: "+ Collect Income",
@@ -365,12 +455,12 @@ export function defaultState() {
     ],
     boards: {
       main: {
-        carry: { iOweSir: 0, sirOwesMe: 0, changeToPrincipal: 0, changeToStudent: 0 },
+        carry: { iOweSir: 0, sirOwesMe: 0, changeToPrincipal: 0, changeToStudent: 0, pendingHold: 0, heldMoney: 0 },
         cards: defaultCards("main"),
         quickActions: defaultQuickActions("main")
       },
       fine: {
-        carry: { iOweSir: 0, sirOwesMe: 0, changeToPrincipal: 0, changeToStudent: 0 },
+        carry: { iOweSir: 0, sirOwesMe: 0, changeToPrincipal: 0, changeToStudent: 0, pendingHold: 0, heldMoney: 0 },
         cards: defaultCards("fine"),
         quickActions: defaultQuickActions("fine")
       }
@@ -380,6 +470,13 @@ export function defaultState() {
     entries: [],
     closings: [],
     audit: [],
+    accounts: [
+      { id: "acct-main", name: "Main Collection", kind: "collection", board: "main", protected: true },
+      { id: "acct-fine", name: "Fine Collection", kind: "collection", board: "fine", protected: true },
+      { id: "acct-students", name: "Students", kind: "party", board: null, protected: true },
+      { id: "acct-principal", name: "Principal", kind: "party", board: null, protected: true },
+      { id: "acct-institution", name: "Institution", kind: "party", board: null, protected: true }
+    ],
     cashCounter: { 1000: 0, 500: 0, 200: 0, 100: 0, 50: 0, 20: 0, 10: 0, 5: 0, 2: 0, 1: 0 }
   };
 }
@@ -428,6 +525,8 @@ function sanitize(raw) {
       quickActions: Array.isArray(raw.boards?.fine?.quickActions) ? raw.boards.fine.quickActions : d.boards.fine.quickActions
     }
   };
+  ensurePendingFeatures(s.boards.main, "main");
+  ensurePendingFeatures(s.boards.fine, "fine");
   // Non-destructive migration of functions
   const rawFns = Array.isArray(raw.functions) ? raw.functions : [];
   s.functions = [
@@ -461,6 +560,7 @@ function sanitize(raw) {
   s.closings = Array.isArray(raw.closings) ? raw.closings : [];
   s.audit = Array.isArray(raw.audit) ? raw.audit : [];
   s.cashCounter = { ...d.cashCounter, ...(raw.cashCounter || {}) };
+  s.accounts = Array.isArray(raw.accounts) && raw.accounts.length ? raw.accounts : d.accounts;
   return s;
 }
 
@@ -619,6 +719,7 @@ export function mergeRemoteState(remoteRaw) {
   state.functions = mergeById(state.functions, remote.functions);
   state.headings = mergeById(state.headings, remote.headings);
   state.sessions = [...new Set([...remote.sessions, ...state.sessions])];
+  if (!state.accounts?.length) state.accounts = remote.accounts;
   state.feeCategories.main = [...new Set([...remote.feeCategories.main, ...state.feeCategories.main])];
   state.feeCategories.fine = [...new Set([...remote.feeCategories.fine, ...state.feeCategories.fine])];
   state.expenseCategories = [...new Set([...remote.expenseCategories, ...state.expenseCategories])];

@@ -8,7 +8,8 @@ import {
   activeHeadings,
   pushVersion,
   restoreVersion,
-  softDeleteEntity
+  softDeleteEntity,
+  escapeHtml
 } from "./store.js";
 import {
   computeBoardMetrics,
@@ -17,12 +18,14 @@ import {
   evaluateFormula,
   FORMULA_VARIABLES,
   fmtMoney,
-  functionOpenTotal
+  functionOpenTotal,
+  changeStatus
 } from "./engine.js";
 import * as Sync from "./services/github-sync.js";
 
 export { activeFunctions, allFunctions, activeHeadings };
 
+const esc = escapeHtml;
 const root = () => document.getElementById("modal-root");
 
 export function closeModal() {
@@ -37,6 +40,10 @@ export function showToast(msg, type = "info") {
   stack.appendChild(el);
   setTimeout(() => el.remove(), 3400);
 }
+
+document.addEventListener("keydown", e => {
+  if (e.key === "Escape" && document.getElementById("mb-close")) closeModal();
+});
 
 function openModal(html) {
   root().innerHTML = `<div class="modal-backdrop" id="mb-close"><div class="modal-card">${html}</div></div>`;
@@ -67,7 +74,7 @@ export function openEntryModal(preset = {}, existing = null) {
         <div class="field">
           <label>Function</label>
           <select name="functionId" id="f-function">
-            ${fns.map(f => `<option value="${f.id}" ${(defaultFnId === f.id) ? "selected" : ""}>${f.name}</option>`).join("")}
+            ${fns.map(f => `<option value="${esc(f.id)}" data-etype="${esc(f.entryType)}" data-ctarget="${esc(f.changeTarget || "")}" ${(defaultFnId === f.id) ? "selected" : ""}>${esc(f.name)}</option>`).join("")}
             <option value="" ${!defaultFnId ? "selected" : ""}>— Classic type only —</option>
           </select>
         </div>
@@ -75,27 +82,35 @@ export function openEntryModal(preset = {}, existing = null) {
           <label>Heading / Section (optional)</label>
           <select name="headingId">
             <option value="">— none —</option>
-            ${headings.map(h => `<option value="${h.id}" ${existing?.headingId === h.id ? "selected" : ""}>${h.name}</option>`).join("")}
+            ${headings.map(h => `<option value="${esc(h.id)}" ${existing?.headingId === h.id ? "selected" : ""}>${esc(h.name)}</option>`).join("")}
+          </select>
+        </div>
+        <div class="field">
+          <label>Whose money / Party</label>
+          <select name="owner">
+            <option value="">— not specified —</option>
+            ${(state.accounts || []).map(a => `<option value="${esc(a.name)}" ${existing?.owner === a.name ? "selected" : ""}>${esc(a.name)}</option>`).join("")}
           </select>
         </div>
         <div class="field">
           <label>Entry Type</label>
           <select name="type" id="f-type">
-            <option value="income" ${type === "income" ? "selected" : ""}>Collect Income</option>
-            <option value="expense" ${type === "expense" ? "selected" : ""}>Voucher / Expense</option>
-            <option value="principal" ${type === "principal" ? "selected" : ""}>Give to Principal / Sir</option>
-            <option value="transfer" ${type === "transfer" ? "selected" : ""}>Channel Transfer (Cash ↔ Mobile)</option>
-            <option value="change" ${type === "change" ? "selected" : ""}>Pending Change / Lend Hold</option>
+            <option value="income" ${type === "income" ? "selected" : ""}>Collection (Receive money)</option>
+            <option value="expense" ${type === "expense" ? "selected" : ""}>Expense (from collection)</option>
+            <option value="principal" ${type === "principal" ? "selected" : ""}>Handover to Principal / Institution</option>
+            <option value="transfer" ${type === "transfer" ? "selected" : ""}>Transfer (channel move)</option>
+            <option value="change" ${type === "change" ? "selected" : ""}>Pending Return (money given out)</option>
+            <option value="held" ${type === "held" ? "selected" : ""}>Hold — someone is holding money</option>
             <option value="custom" ${type === "custom" ? "selected" : ""}>Custom / Tracking</option>
           </select>
         </div>
         <div class="field">
           <label>Amount (৳)</label>
-          <input type="number" step="0.01" min="0.01" name="amount" required value="${existing?.amount || ""}" placeholder="0.00">
+          <input type="number" step="0.01" min="0.01" name="amount" required value="${esc(existing?.amount ?? "")}" placeholder="0.00">
         </div>
         <div class="field">
           <label>Date</label>
-          <input type="date" name="date" required value="${existing?.date || todayStr()}">
+          <input type="date" name="date" required value="${esc(existing?.date || todayStr())}">
         </div>
         <div class="field" id="wrap-channel">
           <label id="lbl-channel">Payment / Receiving Channel</label>
@@ -127,21 +142,26 @@ export function openEntryModal(preset = {}, existing = null) {
         <div class="field" id="wrap-session">
           <label>Academic Session</label>
           <select name="session">
-            ${state.sessions.map(s => `<option value="${s}" ${(existing?.session || preset.presetSession || "2025-2026") === s ? "selected" : ""}>${s}</option>`).join("")}
+            ${state.sessions.map(s => `<option value="${esc(s)}" ${(existing?.session || preset.presetSession || state.sessions[state.sessions.length - 1]) === s ? "selected" : ""}>${esc(s)}</option>`).join("")}
           </select>
         </div>
 
         <div class="field" id="wrap-category">
-          <label id="lbl-category">Fee / Expense Category</label>
-          <input list="cat-list" name="category" value="${existing?.category || preset.presetCategory || ""}" placeholder="Select or type category">
+          <label id="lbl-category">Category</label>
+          <input list="cat-list" name="category" value="${esc(existing?.category || preset.presetCategory || "")}" placeholder="Select or type category">
           <datalist id="cat-list">
-            ${[...feeCats, ...expCats].map(c => `<option value="${c}">`).join("")}
+            ${[...feeCats, ...expCats].map(c => `<option value="${esc(c)}">`).join("")}
           </datalist>
         </div>
 
         <div class="field" id="wrap-voucher" style="display:none">
           <label>Voucher No. (Optional)</label>
-          <input type="text" name="voucherNo" value="${existing?.voucherNo || ""}" placeholder="e.g. V-104">
+          <input type="text" name="voucherNo" value="${esc(existing?.voucherNo || "")}" placeholder="e.g. V-104">
+        </div>
+
+        <div class="field" id="wrap-holder" style="display:none">
+          <label>Who is holding the money?</label>
+          <input type="text" name="holder" value="${esc(existing?.holder || "")}" placeholder="Person's name (e.g. Karim Sir)">
         </div>
 
         <div class="field" id="wrap-change-target" style="display:none">
@@ -149,13 +169,13 @@ export function openEntryModal(preset = {}, existing = null) {
           <select name="changeTarget">
             <option value="student" ${(existing?.changeTarget || preset.presetChangeTarget) === "student" ? "selected" : ""}>Change to Return to Student</option>
             <option value="principal" ${(existing?.changeTarget || preset.presetChangeTarget) === "principal" ? "selected" : ""}>Change to Return to Principal</option>
-            <option value="hold" ${(existing?.changeTarget || preset.presetChangeTarget) === "hold" ? "selected" : ""}>Lent Out / Person Owes Me</option>
+            <option value="hold" ${(existing?.changeTarget || preset.presetChangeTarget) === "hold" ? "selected" : ""}>Given to a person — they will return it</option>
           </select>
         </div>
 
         <div class="field full">
           <label>Student / Payee / Note</label>
-          <input type="text" name="note" value="${existing?.note || ""}" placeholder="Student name, ID, mobile trx ID, or voucher detail">
+          <input type="text" name="note" value="${esc(existing?.note || "")}" placeholder="Student name, ID, mobile trx ID, or voucher detail">
         </div>
       </div>
       <div style="display:flex;justify-content:flex-end;gap:8px;margin-top:12px">
@@ -174,11 +194,32 @@ export function openEntryModal(preset = {}, existing = null) {
     document.getElementById("wrap-source-channel").style.display = t === "principal" ? "flex" : "none";
     document.getElementById("wrap-to-channel").style.display = t === "transfer" ? "flex" : "none";
     document.getElementById("wrap-change-target").style.display = t === "change" ? "flex" : "none";
+    document.getElementById("wrap-holder").style.display = t === "held" ? "flex" : "none";
     document.getElementById("lbl-channel").textContent =
       t === "principal" ? "Sent to Principal Via" :
+      t === "held" ? "Money taken out of" :
       t === "transfer" ? "Transfer From Channel" : "Channel";
   };
-  typeSel.addEventListener("change", syncFields);
+  const fnSel = document.getElementById("f-function");
+  const ctSel = document.querySelector('#entry-form select[name="changeTarget"]');
+  // Picking a function sets the matching entry type (and hold/student/principal target)
+  fnSel.addEventListener("change", () => {
+    const opt = fnSel.selectedOptions[0];
+    if (!opt || !opt.value) return;
+    if (opt.dataset.etype) typeSel.value = opt.dataset.etype;
+    if (opt.dataset.ctarget && ctSel) ctSel.value = opt.dataset.ctarget;
+    syncFields();
+  });
+  // Changing the type picks the first function of that type (or none) so they never disagree
+  typeSel.addEventListener("change", () => {
+    const cur = fnSel.selectedOptions[0];
+    if (!cur || cur.dataset.etype !== typeSel.value) {
+      const match = [...fnSel.options].find(o => o.value && o.dataset.etype === typeSel.value);
+      fnSel.value = match ? match.value : "";
+      if (match?.dataset.ctarget && ctSel) ctSel.value = match.dataset.ctarget;
+    }
+    syncFields();
+  });
   syncFields();
 
   document.getElementById("m-cancel").onclick = closeModal;
@@ -189,7 +230,21 @@ export function openEntryModal(preset = {}, existing = null) {
     const fd = new FormData(e.target);
     const t = fd.get("type");
     const cat = (fd.get("category") || "").trim();
-    const sess = (fd.get("session") || "").trim();
+    const sess = t === "income" ? (fd.get("session") || "").trim() : "";
+    const amountNum = Number(fd.get("amount"));
+    if (!Number.isFinite(amountNum) || amountNum <= 0) { showToast("Enter an amount greater than 0", "error"); return; }
+    if (t === "held" && !(fd.get("holder") || "").trim()) { showToast("Enter who is holding the money", "error"); return; }
+    if (existing && (t === "change" || t === "held")) {
+      const already = changeStatus(existing).returned;
+      if (amountNum + 0.001 < already) {
+        showToast(`Cannot set amount below already returned ${fmtMoney(already)}`, "error");
+        return;
+      }
+    }
+    if (t === "transfer" && fd.get("channel") === fd.get("toChannel")) {
+      showToast("Transfer From and To channels must be different", "error");
+      return;
+    }
 
     if (t === "income" && cat && !state.feeCategories[board].includes(cat)) {
       state.feeCategories[board].push(cat);
@@ -197,7 +252,7 @@ export function openEntryModal(preset = {}, existing = null) {
     if (t === "expense" && cat && !state.expenseCategories.includes(cat)) {
       state.expenseCategories.push(cat);
     }
-    if (sess && !state.sessions.includes(sess)) {
+    if (t === "income" && sess && !state.sessions.includes(sess)) {
       state.sessions.push(sess);
     }
 
@@ -205,20 +260,23 @@ export function openEntryModal(preset = {}, existing = null) {
       id: existing?.id || uid("TX"),
       board,
       type: t,
-      amount: Number(fd.get("amount")),
+      amount: Math.round(amountNum * 100) / 100,
       date: fd.get("date"),
       channel: fd.get("channel"),
-      sourceChannel: fd.get("sourceChannel") || fd.get("channel"),
+      sourceChannel: t === "principal" ? (fd.get("sourceChannel") || fd.get("channel")) : fd.get("channel"),
       fromChannel: fd.get("channel"),
       toChannel: fd.get("toChannel") || "mobile",
       session: sess,
-      category: cat,
+      category: (t === "income" || t === "expense") ? cat : "",
       voucherNo: (fd.get("voucherNo") || "").trim(),
-      changeTarget: fd.get("changeTarget") || "student",
-      settled: existing?.settled || false,
+      changeTarget: t === "change" ? (fd.get("changeTarget") || "student") : (existing?.changeTarget || null),
+      settled: t === "change" ? (existing?.settled || false) : false,
+      returns: existing?.returns || [],
+      holder: t === "held" ? (fd.get("holder") || "").trim() : "",
       note: (fd.get("note") || "").trim(),
       functionId: fd.get("functionId") || null,
       headingId: fd.get("headingId") || null,
+      owner: (fd.get("owner") || "").trim() || null,
       createdAt: existing?.createdAt || new Date().toISOString(),
       updatedAt: new Date().toISOString(),
       closedId: existing?.closedId || null,
@@ -254,6 +312,95 @@ export function openEntryModal(preset = {}, existing = null) {
   };
 }
 
+/** Record a full or partial return of a pending-return entry. Goes back to the SAME board; not income, not expense. */
+export function openReturnModal(txId) {
+  const tx = state.entries.find(x => x.id === txId);
+  if (!tx) return;
+  const st = changeStatus(tx);
+  if (st.outstanding <= 0) { showToast("Nothing outstanding on this entry"); return; }
+  const isHeld = tx.type === "held";
+  const isHold = isHeld || (tx.changeTarget || "hold") === "hold";
+  const who = tx.note ? ` — ${esc(tx.note)}` : "";
+
+  openModal(`
+    <div class="section-head">
+      <h3 class="section-title">${isHeld ? "Money Received Back from " + esc(tx.holder || "holder") : "Record Return"} (${tx.board.toUpperCase()})${isHeld ? "" : who}</h3>
+      <button class="btn sm" id="rt-close">✕</button>
+    </div>
+    <div class="form-grid" style="margin-bottom:10px">
+      <div class="field"><label>Given out</label><div><strong>${fmtMoney(st.amount)}</strong></div></div>
+      <div class="field"><label>Already returned</label><div><strong>${fmtMoney(st.returned)}</strong></div></div>
+      <div class="field"><label>Still outstanding</label><div><strong style="color:var(--amber)">${fmtMoney(st.outstanding)}</strong></div></div>
+    </div>
+    <form id="rt-form">
+      <div class="form-grid">
+        <div class="field">
+          <label>Amount returned now (৳)</label>
+          <input type="number" step="0.01" min="0.01" max="${st.outstanding}" name="amount" required value="${st.outstanding}">
+        </div>
+        <div class="field">
+          <label>Date</label>
+          <input type="date" name="date" required value="${todayStr()}">
+        </div>
+        ${isHold ? `
+        <div class="field">
+          <label>Received back into</label>
+          <select name="channel">
+            ${["cash", "mobile", "bank"].map(c => `<option value="${c}" ${(tx.channel || "cash") === c ? "selected" : ""}>${{ cash: "Hand Cash", mobile: "Mobile Banking", bank: "Bank Account" }[c]}</option>`).join("")}
+          </select>
+        </div>` : ""}
+        <div class="field full">
+          <label>Note (optional)</label>
+          <input type="text" name="note" placeholder="e.g. returned by hand">
+        </div>
+      </div>
+      ${isHeld ? `<p style="font-size:0.78rem;color:var(--text-dim);margin:8px 0 0">
+        The money goes back into your till. Available Balance does not change (held money was always part of the collection) and this is not new income or an expense.
+      </p>` : `<p style="font-size:0.78rem;color:var(--text-dim);margin:8px 0 0">
+        This reduces the outstanding pending return and adds the money back to this board's Available Balance.
+        It is <strong>not</strong> counted as new collection or as an expense.
+      </p>`}
+      ${(tx.returns || []).length ? `
+        <h4 class="section-title" style="font-size:0.85rem;margin-top:12px">Previous returns</h4>
+        <div style="font-size:0.8rem;color:var(--text-soft)">${tx.returns.map(r => `${esc(r.date)} · ${fmtMoney(r.amount)}${r.note ? ` · ${esc(r.note)}` : ""}`).join("<br>")}</div>` : ""}
+      <div style="display:flex;justify-content:flex-end;gap:8px;margin-top:12px">
+        <button type="button" class="btn" id="rt-cancel">Cancel</button>
+        <button type="submit" class="btn primary">Record Return</button>
+      </div>
+    </form>
+  `);
+  document.getElementById("rt-close").onclick = closeModal;
+  document.getElementById("rt-cancel").onclick = closeModal;
+  document.getElementById("rt-form").onsubmit = e => {
+    e.preventDefault();
+    const fd = new FormData(e.target);
+    const amount = Math.round(Number(fd.get("amount")) * 100) / 100;
+    const fresh = changeStatus(tx);
+    if (!Number.isFinite(amount) || amount <= 0) { showToast("Enter an amount greater than 0", "error"); return; }
+    if (amount > fresh.outstanding + 0.001) { showToast(`Cannot return more than the outstanding ${fmtMoney(fresh.outstanding)}`, "error"); return; }
+    const before = JSON.parse(JSON.stringify(tx));
+    pushVersion(tx, "return-recorded");
+    // convert legacy "settled" flag into a real return record before adding more
+    if (!Array.isArray(tx.returns)) tx.returns = [];
+    tx.returns.push({
+      id: uid("RET"),
+      amount,
+      date: fd.get("date"),
+      channel: isHold ? fd.get("channel") : (tx.channel || "cash"),
+      note: (fd.get("note") || "").trim(),
+      at: new Date().toISOString()
+    });
+    tx.settled = changeStatus(tx).outstanding <= 0.004;
+    tx.updatedAt = new Date().toISOString();
+    commit(isHeld ? "Held money received back" : "Pending return received", `${tx.board.toUpperCase()} ${fmtMoney(amount)} ${isHeld ? "back from " + (tx.holder || "holder") : "returned"}${tx.note && !isHeld ? ` (${tx.note})` : ""}`, tx.board, {
+      entityType: "transaction", entityId: tx.id, before, after: JSON.parse(JSON.stringify(tx))
+    });
+    showToast(tx.settled ? (isHeld ? "Everything received back from holder" : "Fully returned — outstanding is now ৳0") : "Partial amount received back");
+    closeModal();
+    window.dispatchEvent(new Event("fas-render"));
+  };
+}
+
 export function openFormulaCardModal(existingCard = null) {
   const board = state.activeBoard;
   const metrics = computeBoardMetrics(board);
@@ -267,12 +414,12 @@ export function openFormulaCardModal(existingCard = null) {
       <div class="form-grid">
         <div class="field full">
           <label>Card Title</label>
-          <input type="text" name="title" required value="${existingCard?.title || ""}" placeholder="e.g. Net Cash After Student Change">
+          <input type="text" name="title" required value="${esc(existingCard?.title || "")}" placeholder="e.g. Net Cash After Student Change">
         </div>
         <div class="field">
           <label>Width (Columns: 3 to 12)</label>
           <select name="cols">
-            ${[3, 4, 6, 8, 9, 12].map(c => `<option value="${c}" ${(existingCard?.cols || 4) === c ? "selected" : ""}>${c} / 12 cols</option>`).join("")}
+            ${[...new Set([3, 4, 5, 6, 7, 8, 9, 10, 11, 12, Number(existingCard?.cols) || 4])].sort((a, b) => a - b).map(c => `<option value="${c}" ${(existingCard?.cols || 4) === c ? "selected" : ""}>${c} / 12 cols</option>`).join("")}
           </select>
         </div>
         <div class="field">
@@ -300,7 +447,7 @@ export function openFormulaCardModal(existingCard = null) {
         </div>
         <div class="field full">
           <label>Math Formula (+, -, *, /, parentheses)</label>
-          <input type="text" id="fc-formula" name="formula" required value="${existingCard?.formula || "income - expenses"}" placeholder="e.g. cashInHand - changeToStudent">
+          <input type="text" id="fc-formula" name="formula" required value="${esc(existingCard?.formula || "collection - expenses")}" placeholder="e.g. cashInHand - changeToStudent">
           <div class="var-chips">
             ${FORMULA_VARIABLES.map(v => `<button type="button" class="var-chip" data-var="${v.key}" title="${v.label}">${v.key}</button>`).join("")}
           </div>
@@ -308,7 +455,7 @@ export function openFormulaCardModal(existingCard = null) {
         </div>
         <div class="field full">
           <label>Subtitle (Optional — use {variableName} for live numbers)</label>
-          <input type="text" name="subtitle" value="${existingCard?.subtitle || ""}" placeholder="e.g. Cash: ৳{cashInHand}">
+          <input type="text" name="subtitle" value="${esc(existingCard?.subtitle || "")}" placeholder="e.g. Cash: ৳{cashInHand}">
         </div>
         <div class="field full">
           <label style="display:flex;align-items:center;gap:8px;cursor:pointer">
@@ -370,7 +517,8 @@ export function openFormulaCardModal(existingCard = null) {
       accent: fd.get("accent"),
       format: fd.get("format"),
       hidden: existingCard?.hidden || false,
-      autoHideZero: !!fd.get("autoHideZero")
+      autoHideZero: !!fd.get("autoHideZero"),
+      ...(existingCard?.functionId ? { functionId: existingCard.functionId } : {})
     };
     const cards = state.boards[board].cards;
     if (existingCard) {
@@ -387,7 +535,7 @@ export function openFormulaCardModal(existingCard = null) {
 
 export function openCloseAccountabilityModal() {
   const board = state.activeBoard;
-  const openEntries = state.entries.filter(e => e.board === board && !e.closedId);
+  const openEntries = state.entries.filter(e => e.board === board && !e.closedId && !e.deletedAt);
   const metrics = computeBoardMetrics(board);
 
   openModal(`
@@ -407,7 +555,7 @@ export function openCloseAccountabilityModal() {
         ${openEntries.length === 0 ? `<div style="color:var(--text-dim);font-size:0.82rem">No open entries — you can still adjust carry-forward balances below.</div>` :
           openEntries.map(e => `
             <label style="display:flex;justify-content:space-between;align-items:center;padding:5px 0;border-bottom:1px solid var(--border-subtle);font-size:0.82rem;cursor:pointer">
-              <span><input type="checkbox" class="ca-item" value="${e.id}" checked> [${e.date}] ${e.type.toUpperCase()} · ${e.category || e.channel} ${e.note ? `(${e.note})` : ""}</span>
+              <span><input type="checkbox" class="ca-item" value="${e.id}" checked> [${esc(e.date)}] ${e.type.toUpperCase()} · ${esc(e.category || e.channel)} ${e.note ? `(${esc(e.note)})` : ""}</span>
               <strong>${fmtMoney(e.amount)}</strong>
             </label>
           `).join("")}
@@ -429,6 +577,14 @@ export function openCloseAccountabilityModal() {
         <div class="field">
           <label>Carry Forward: Change to Return to Student (৳)</label>
           <input type="number" step="0.01" min="0" name="changeToStudent" value="${metrics.changeToStudent.toFixed(2)}">
+        </div>
+        <div class="field">
+          <label>Carry Forward: Money on Hold / Lent Out (৳)</label>
+          <input type="number" step="0.01" min="0" name="pendingHold" value="${metrics.pendingHold.toFixed(2)}">
+        </div>
+        <div class="field">
+          <label>Carry Forward: Money Still Held by Others (৳)</label>
+          <input type="number" step="0.01" min="0" name="heldMoney" value="${(metrics.heldOutstanding || 0).toFixed(2)}">
         </div>
         <div class="field full">
           <label>Settlement / Closing Note</label>
@@ -456,6 +612,7 @@ export function openCloseAccountabilityModal() {
     e.preventDefault();
     const fd = new FormData(e.target);
     const selectedIds = new Set([...document.querySelectorAll(".ca-item:checked")].map(cb => cb.value));
+    if (!selectedIds.size && !confirm("No entries are selected. Close the cycle with only the carry-forward balances?")) return;
     const closingId = uid("CLS");
 
     let closedIncome = 0;
@@ -465,6 +622,7 @@ export function openCloseAccountabilityModal() {
     for (const entry of state.entries) {
       if (entry.board === board && !entry.closedId && selectedIds.has(entry.id)) {
         entry.closedId = closingId;
+        entry.updatedAt = new Date().toISOString(); // so cloud merge keeps the "closed" state
         if (entry.type === "income") closedIncome += Number(entry.amount) || 0;
         if (entry.type === "expense") closedExpenses += Number(entry.amount) || 0;
         if (entry.type === "principal") closedPrincipal += Number(entry.amount) || 0;
@@ -475,9 +633,12 @@ export function openCloseAccountabilityModal() {
       iOweSir: Number(fd.get("iOweSir")) || 0,
       sirOwesMe: Number(fd.get("sirOwesMe")) || 0,
       changeToPrincipal: Number(fd.get("changeToPrincipal")) || 0,
-      changeToStudent: Number(fd.get("changeToStudent")) || 0
+      changeToStudent: Number(fd.get("changeToStudent")) || 0,
+      pendingHold: Number(fd.get("pendingHold")) || 0,
+      heldMoney: Number(fd.get("heldMoney")) || 0
     };
 
+    const prevCarry = JSON.parse(JSON.stringify(state.boards[board].carry || {}));
     state.boards[board].carry = carryNext;
     state.closings.unshift({
       id: closingId,
@@ -489,10 +650,14 @@ export function openCloseAccountabilityModal() {
       closedExpenses,
       closedPrincipal,
       carryNext,
+      prevCarry,
+      createdAt: new Date().toISOString(),
       note: (fd.get("note") || "").trim()
     });
 
-    commit("Accountability Closed", `${board.toUpperCase()} closed (${selectedIds.size} entries)`, board);
+    commit("Accountability Closed", `${board.toUpperCase()} closed (${selectedIds.size} entries)`, board, {
+      entityType: "closing", entityId: closingId, before: { carry: prevCarry }, after: { carry: carryNext }
+    });
     showToast(`${board.toUpperCase()} accountability closed & started fresh!`);
     closeModal();
     window.dispatchEvent(new Event("fas-render"));
@@ -526,11 +691,11 @@ export function openGitHubSyncModal() {
       <div class="form-grid">
         <div class="field">
           <label>Private Data Repository (owner/repo)</label>
-          <input type="text" name="repo" required value="${inf.repo || Sync.DEFAULT_REPO}" placeholder="username/financial-data">
+          <input type="text" name="repo" required value="${esc(inf.repo || Sync.DEFAULT_REPO)}" placeholder="username/financial-data">
         </div>
         <div class="field">
           <label>Branch</label>
-          <input type="text" name="branch" value="${inf.branch || "main"}">
+          <input type="text" name="branch" value="${esc(inf.branch || "main")}">
         </div>
         <div class="field full">
           <label>GitHub Personal Access Token (Fine-grained: Contents Read & Write)</label>
@@ -538,7 +703,7 @@ export function openGitHubSyncModal() {
         </div>
         <div class="field">
           <label>Encryption Passphrase (min 6 chars)</label>
-          <input type="password" name="passphrase" placeholder="Secret vault passphrase" required>
+          <input type="password" name="passphrase" placeholder="Secret vault passphrase (needed when encryption is on)">
         </div>
         <div class="field" style="justify-content:center">
           <label><input type="checkbox" name="encrypt" checked> AES-256-GCM Encrypt Data</label>
@@ -557,7 +722,7 @@ export function openGitHubSyncModal() {
 
   document.getElementById("gh-close").onclick = closeModal;
   if (document.getElementById("gh-sync-now")) {
-    document.getElementById("gh-sync-now").onclick = () => Sync.syncNow("auto");
+    document.getElementById("gh-sync-now").onclick = async () => { await Sync.syncNow("auto"); openGitHubSyncModal(); };
   }
   if (document.getElementById("gh-unlock-form")) {
     document.getElementById("gh-unlock-form").onsubmit = async e => {
@@ -581,6 +746,7 @@ export function openGitHubSyncModal() {
   }
   if (document.getElementById("gh-disconnect")) {
     document.getElementById("gh-disconnect").onclick = () => {
+      if (!confirm("Disconnect GitHub sync on this browser? Your local data stays; nothing is deleted from GitHub.")) return;
       Sync.disconnect();
       showToast("Disconnected GitHub sync");
       closeModal();
@@ -642,7 +808,7 @@ export function openManageFunctionsModal() {
                   <td style="white-space:nowrap">
                     <button class="btn sm" data-h-details="${h.id}">Details</button>
                     <button class="btn sm" data-h-edit="${h.id}">Edit</button>
-                    ${!h.deletedAt ? `<button class="btn sm danger" data-h-del="${h.id}">Delete</button>` : ""}
+                    ${!h.deletedAt ? `<button class="btn sm danger" data-h-del="${h.id}">Delete</button>` : `<button class="btn sm emerald" data-h-undel="${h.id}">Restore</button>`}
                   </td>
                 </tr>
               `).join("")}
@@ -690,6 +856,7 @@ export function openManageFunctionsModal() {
                     <button class="btn sm" data-fn-details="${f.id}">Details</button>
                     <button class="btn sm" data-fn-edit="${f.id}">${f.kind === "system" ? "Rename" : "Edit"}</button>
                     ${!f.deletedAt && f.kind !== "system" ? `<button class="btn sm danger" data-fn-del="${f.id}">Archive</button>` : ""}
+                    ${f.deletedAt ? `<button class="btn sm emerald" data-fn-undel="${f.id}">Unarchive</button>` : ""}
                   </td>
                 </tr>
               `;
@@ -747,6 +914,21 @@ export function openManageFunctionsModal() {
     };
   });
 
+  const unarchive = (collection, id, type) => {
+    const item = collection.find(x => x.id === id);
+    if (!item) return;
+    const before = JSON.parse(JSON.stringify(item));
+    pushVersion(item, "unarchive");
+    item.deletedAt = null;
+    item.updatedAt = new Date().toISOString();
+    commit(`Restored ${type}`, item.name, board, {
+      entityType: type, entityId: id, before, after: JSON.parse(JSON.stringify(item))
+    });
+    openManageFunctionsModal();
+  };
+  document.querySelectorAll("[data-fn-undel]").forEach(btn => { btn.onclick = () => unarchive(state.functions, btn.dataset.fnUndel, "function"); });
+  document.querySelectorAll("[data-h-undel]").forEach(btn => { btn.onclick = () => unarchive(state.headings, btn.dataset.hUndel, "heading"); });
+
   document.querySelectorAll("[data-h-edit]").forEach(btn => {
     btn.onclick = () => {
       const h = state.headings.find(x => x.id === btn.dataset.hEdit);
@@ -765,9 +947,7 @@ export function openManageFunctionsModal() {
   });
 }
 
-function escapeHtml(s) {
-  return String(s || "").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
-}
+
 
 export function openEditFunctionModal(existing = null) {
   const board = state.activeBoard;
@@ -831,6 +1011,10 @@ export function openEditFunctionModal(existing = null) {
               <option value="track" ${links[0]?.op === "track" ? "selected" : ""}>Track only</option>
             </select>
           </div>
+          <div style="display:flex;gap:8px;align-items:center;margin-top:6px">
+            <label style="font-size:0.78rem;color:var(--text-soft)">Factor (for Multiply / Divide)</label>
+            <input type="number" step="any" name="linkFactor" value="${esc(links[0]?.factor ?? 1)}" style="width:110px">
+          </div>
           <p style="font-size:0.75rem;color:var(--text-dim);margin:4px 0 0">When an amount is recorded on this function, the linked function is updated with the chosen operation.</p>
         </div>
         <div class="field">
@@ -861,7 +1045,10 @@ export function openEditFunctionModal(existing = null) {
     const name = (fd.get("name") || "").trim();
     if (!name) return;
     const linkTarget = fd.get("linkTarget");
-    const linksArr = linkTarget ? [{ targetId: linkTarget, op: fd.get("linkOp") || "add" }] : [];
+    const factor = Number(fd.get("linkFactor"));
+    const linkOp = fd.get("linkOp") || "add";
+    if (linkTarget && linkOp === "div" && factor === 0) { showToast("Divide factor cannot be 0", "error"); return; }
+    const linksArr = linkTarget ? [{ targetId: linkTarget, op: linkOp, factor: Number.isFinite(factor) && factor !== 0 ? factor : 1 }] : [];
 
     if (existing) {
       const before = JSON.parse(JSON.stringify(existing));

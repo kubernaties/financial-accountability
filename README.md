@@ -32,3 +32,32 @@ Use the **⚙ Manage Functions** button in the top bar to:
 2. Go to **Settings → Pages → Build and deployment → Source: Deploy from a branch (`main` / `/root`)**.
 3. Open your published GitHub Pages URL (`https://<username>.github.io/<repo>/`).
 4. Optional Cloud Sync: Click **☁ Local Only** in the top bar and connect a private GitHub repository (`owner/repo`) with a fine-grained Personal Access Token (`Contents: Read & Write`).
+
+## Changelog (bug-fix pass)
+
+- Added the missing `icons/icon.svg` (favicon / PWA icon returned 404 before).
+- Disabling a custom function now really excludes its entries from balances.
+- Function links now work on system functions too; Multiply / Divide now have a Factor field (before they always used 1).
+- Entry form: Function and Entry Type stay in sync; transfers must use two different channels; amounts must be > 0.
+- Closing a cycle: entries get a fresh `updatedAt` so GitHub sync no longer re-opens them; deleted entries are not listed; Money on Hold / Lent is now carried forward.
+- Cash Counter no longer loses keyboard focus after every digit.
+- All user text (notes, names, categories) is HTML-escaped (prevents broken pages / script injection).
+- "Today" uses the local date (was UTC, wrong before 6 AM in Bangladesh).
+- CSV export is properly quoted and opens correctly in Excel.
+- Restore buttons for deleted entries, archived functions and headings.
+- Confirmations for removing cards, resetting cards and disconnecting sync; Esc closes dialogs.
+- Reconciliation now cross-checks channel balances against the collection arithmetic instead of comparing a number to itself.
+
+## Pending returns (money given out)
+
+- Use **Give Money (Pending Return)** (or Entry Type → Pending Return) on the Main or Fine board.
+- It lowers that board's Available Balance, but is **not** an expense and does **not** change Total Collection.
+- **Record Return** on the entry accepts a full or partial amount; it restores Available on the *same* board and is not counted as income or an expense.
+- The dedicated **Pending Returns (Given Out)** card on both boards shows Given · Returned · Outstanding.
+
+## Hold (someone is holding money)
+
+- **Someone Holding Money** quick button (or Entry Type → Hold) records collection money that a named person holds for you.
+- It leaves the cash/mobile/bank balance but **stays in Available Balance** (it is still part of the collection) and is not an expense or income.
+- **Received Back** records a full or partial hand-back, restoring the cash/mobile/bank balance.
+- The **Money Held by Others** card and the *Who Is Holding Money* table show each holder's outstanding amount on both boards.

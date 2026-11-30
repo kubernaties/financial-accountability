@@ -6,179 +6,64 @@ export const fmtMoney = n => {
   return `${sign}৳${Math.abs(val).toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 };
 
+/**
+ * Returns/settlement status of a "change" (pending return) entry.
+ * Partial returns are stored in entry.returns[]; legacy entries with settled=true count as fully returned.
+ */
+export function changeStatus(e) {
+  const amt = Number(e.amount) || 0;
+  let list = Array.isArray(e.returns) ? e.returns.filter(r => !r.deletedAt) : [];
+  if (!list.length && e.settled) list = [{ amount: amt, channel: e.channel || "cash" }];
+  // Cap applied returns so cash restored never exceeds amount given out
+  let remainingCap = amt;
+  const cappedList = [];
+  for (const r of list) {
+    if (remainingCap <= 0) break;
+    const raw = Math.max(0, Number(r.amount) || 0);
+    const applied = Math.min(raw, remainingCap);
+    if (applied > 0) {
+      cappedList.push({ ...r, amount: applied, originalAmount: raw });
+      remainingCap = Math.round((remainingCap - applied) * 100) / 100;
+    }
+  }
+  const returned = Math.round((amt - remainingCap) * 100) / 100;
+  return {
+    amount: amt,
+    returned,
+    outstanding: Math.max(0, Math.round((amt - returned) * 100) / 100),
+    list: cappedList,
+    rawList: list
+  };
+}
+
 export const fmtNum = n => {
   const val = Number(n) || 0;
   return val.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 };
 
 /**
- * Per-function dashboard: original total stays fixed; remaining changes with settlements.
- * Protected system entry types always keep their core meaning.
- */
-export function computeFunctionDashboard(functionId, board) {
-  const fn = (state.functions || []).find(f => f.id === functionId);
-  if (!fn) return null;
-
-  const entries = state.entries.filter(
-    e => e.board === board && !e.deletedAt && !e.closedId &&
-      (e.functionId === functionId || (!e.functionId && e.type === fn.entryType &&
-        (fn.entryType !== "change" || e.changeTarget === (fn.changeTarget || e.changeTarget))))
-  );
-
-  let originalTotal = 0;
-  let settledOrPaid = 0;
-  let remaining = 0;
-  const byChannel = { cash: 0, mobile: 0, bank: 0 };
-  const transactions = [];
-
-  for (const e of entries) {
-    const amt = Number(e.amount) || 0;
-    originalTotal += amt;
-    const ch = e.channel || "cash";
-    if (byChannel[ch] !== undefined) byChannel[ch] += amt;
-
-    if (fn.entryType === "change" || e.type === "change") {
-      if (e.settled) settledOrPaid += amt;
-      else remaining += amt;
-    } else if (fn.entryType === "principal" || e.type === "principal") {
-      // Principal given: original = total given; remaining is still-to-give from board metrics
-      remaining += amt; // cumulative given; board stillToGivePrincipal is the true remaining obligation
-    } else {
-      remaining += amt; // for income/expense/custom: "remaining" interpreted in board context
-    }
-    transactions.push(e);
-  }
-
-  // Specialized remaining logic
-  const metrics = computeBoardMetrics(board);
-  let displayRemaining = remaining;
-  let displaySettled = settledOrPaid;
-  let labels = { total: "Original Total", settled: "Settled / Paid", remaining: "Remaining" };
-
-  if (fn.entryType === "income") {
-    labels = { total: "Total Income", settled: "Deductions applied", remaining: "Remaining after deductions" };
-    displaySettled = metrics.expenses; // illustrative board-level
-    displayRemaining = Math.max(0, originalTotal - metrics.expenses);
-  } else if (fn.entryType === "expense") {
-    labels = { total: "Total Expenses", settled: "—", remaining: "Recorded total" };
-    displayRemaining = originalTotal;
-    displaySettled = 0;
-  } else if (fn.entryType === "principal") {
-    labels = { total: "Total Given to Principal", settled: "—", remaining: "Still to give (board)" };
-    displayRemaining = metrics.stillToGivePrincipal;
-  } else if (fn.entryType === "change") {
-    const target = fn.changeTarget || "hold";
-    if (target === "hold") {
-      labels = { total: "Total Held / Lent", settled: "Returned / Released", remaining: "Still pending" };
-    } else {
-      labels = { total: "Total Change Recorded", settled: "Settled", remaining: "Outstanding" };
-    }
-  } else if (fn.entryType === "custom") {
-    labels = { total: "Original Total", settled: "Settled", remaining: "Outstanding / Current" };
-  }
-
-  return {
-    functionId,
-    name: fn.name,
-    entryType: fn.entryType,
-    affectsBalance: fn.affectsBalance,
-    protected: fn.kind === "system",
-    originalTotal,
-    settledOrPaid: displaySettled,
-    remaining: displayRemaining,
-    labels,
-    byChannel,
-    transactionCount: transactions.length,
-    transactions: transactions.sort((a, b) => (b.date || "").localeCompare(a.date || ""))
-  };
-}
-
-/**
- * Reconciliation: accounted money vs liquid balances.
- * Legitimate expenses, holds, principal, transfers are explained — not "missing".
- */
-export function computeReconciliation(board) {
-  const m = computeBoardMetrics(board);
-  const openEntries = state.entries.filter(e => e.board === board && !e.closedId && !e.deletedAt);
-
-  // Money that entered personal liquid
-  const personalIn = m.incomeCash + m.incomeMobile + m.incomeBank;
-  // Money that left personal liquid for explained reasons
-  const personalOut =
-    m.expenseCash + m.expenseMobile + m.expenseBank +
-    m.givenPrincipalCash + m.givenPrincipalMobile + m.givenPrincipalBank +
-    m.peopleOweMe; // still out on hold
-
-  // Expected liquid ≈ personal in - personal out + net transfers already in cashInHand etc.
-  // Actual liquid
-  const actualLiquid = m.totalLiquid;
-  // Theoretical: income (personal) - expenses (personal) - principal given - holds outstanding
-  // Transfers cancel out in liquid total.
-  const expectedLiquid =
-    (m.income) - (m.expenses) - (m.givenPrincipalTotal) - (m.peopleOweMe) +
-    // change-to-student/principal do not leave the till until returned to them; they are liabilities
-    0;
-
-  // Carry-over adjustments
-  const carryAdj = (Number(state.boards[board]?.carry?.sirOwesMe) || 0) -
-    (Number(state.boards[board]?.carry?.iOweSir) || 0);
-
-  const expectedWithCarry = expectedLiquid + carryAdj;
-  const discrepancy = actualLiquid - expectedWithCarry;
-
-  // Round small float noise
-  const gap = Math.round(discrepancy * 100) / 100;
-
-  let status = "ok";
-  let message = "All money is accounted for.";
-  if (Math.abs(gap) > 0.02) {
-    if (gap < 0) {
-      status = "shortage";
-      message = `Shortage of ${fmtMoney(Math.abs(gap))}. This discrepancy must be resolved and may result in a fine.`;
-    } else {
-      status = "surplus";
-      message = `Surplus of ${fmtMoney(gap)}. Extra cash is present beyond recorded income and adjustments.`;
-    }
-  }
-
-  // Explained buckets (never treated as missing)
-  const explained = {
-    expenses: m.expenses,
-    givenPrincipal: m.givenPrincipalTotal,
-    moneyOnHold: m.peopleOweMe,
-    changeToStudent: m.changeToStudent,
-    changeToPrincipal: m.changeToPrincipal,
-    transfersInternal: true
-  };
-
-  return {
-    status,
-    message,
-    gap,
-    actualLiquid,
-    expectedLiquid: expectedWithCarry,
-    explained,
-    income: m.income,
-    expenses: m.expenses,
-    availableCash: m.cashInHand,
-    availableMobile: m.mobileBalance,
-    availableBank: m.bankBalance,
-    totalLiquid: m.totalLiquid
-  };
-}
-
-/**
- * Compute all financial metrics for a given board ("main" or "fine").
- * Only OPEN (unclosed) and non-deleted entries belong to the active cycle.
- * Protected system types always keep their calculation identity.
+ * Workplace collection metrics for one board ("main" | "fine").
+ *
+ * Classifications (transaction.type):
+ *   income     → Collection (money received into this collection)
+ *   expense    → Expense from this collection
+ *   change     → Pending Return (student/principal/hold); return settles without new collection
+ *   principal  → Handover / Payment to Principal (or institution)
+ *   transfer   → Channel move within the same collection
+ *   custom     → Tracking or custom rules only
+ *
+ * Available Balance =
+ *   Total Collection − Expenses − Outstanding Pending Returns − Amount Handed Over
+ *
+ * Returning pending money does NOT increase Total Collection.
  */
 export function computeBoardMetrics(board) {
-  const boardCfg = state.boards[board];
+  const boardCfg = state.boards[board] || {};
   const carry = boardCfg.carry || { iOweSir: 0, sirOwesMe: 0, changeToPrincipal: 0, changeToStudent: 0 };
   const today = todayStr();
   const fns = activeFunctions(board);
-  const fnById = new Map(fns.map(f => [f.id, f]));
-  // Also map system functions by entryType for entries without functionId
+  // Look up from ALL functions so disabled ones are recognised (and can be excluded below)
+  const fnById = new Map(allFunctions(board).map(f => [f.id, f]));
   const systemByType = new Map();
   for (const f of allFunctions(board)) {
     if (f.kind === "system" && !f.deletedAt) {
@@ -189,30 +74,19 @@ export function computeBoardMetrics(board) {
 
   const openEntries = state.entries.filter(e => e.board === board && !e.closedId && !e.deletedAt);
 
-  let income = 0;
-  let incomeCash = 0;
-  let incomeMobile = 0;
-  let incomeBank = 0;
-
-  let expenses = 0;
-  let expenseCash = 0;
-  let expenseMobile = 0;
-  let expenseBank = 0;
-
-  let givenPrincipalCash = 0;
-  let givenPrincipalMobile = 0;
-  let givenPrincipalBank = 0;
-
-  let cashInHand = 0;
-  let mobileBalance = 0;
-  let bankBalance = 0;
-
-  let changeToStudent = Number(carry.changeToStudent) || 0;
-  let changeToPrincipal = Number(carry.changeToPrincipal) || 0;
-  let peopleOweMe = 0;
-
-  let todayVouchers = 0;
-  let totalVouchers = 0;
+  let collection = 0, collectionCash = 0, collectionMobile = 0, collectionBank = 0;
+  let expenses = 0, expenseCash = 0, expenseMobile = 0, expenseBank = 0;
+  let handedOverCash = 0, handedOverMobile = 0, handedOverBank = 0;
+  let cashInHand = 0, mobileBalance = 0, bankBalance = 0;
+  let pendingStudent = Number(carry.changeToStudent) || 0;
+  let pendingPrincipal = Number(carry.changeToPrincipal) || 0;
+  let pendingHold = Number(carry.pendingHold) || 0;
+  let pendingGivenTotal = 0, pendingReturnedTotal = 0;
+  const carryPendingHold = Number(carry.pendingHold) || 0;
+  const carryHeld = Number(carry.heldMoney) || 0;
+  let heldGivenTotal = 0, heldReleasedTotal = 0, heldEntriesOutstanding = 0;
+  const holders = {};
+  let todayVouchers = 0, totalVouchers = 0;
 
   const sessionBreakdown = {};
   const categoryBreakdown = {};
@@ -220,6 +94,7 @@ export function computeBoardMetrics(board) {
   const functionOriginal = {};
   const functionSettled = {};
   const headingTotals = {};
+  const ownerTotals = {};
 
   for (const f of fns) {
     functionTotals[f.id] = 0;
@@ -238,40 +113,28 @@ export function computeBoardMetrics(board) {
     const ch = e.channel || "cash";
     let fnId = e.functionId || null;
     let fn = fnId ? fnById.get(fnId) : null;
-
-    // Fallback to system function by type when entry has no functionId
     if (!fn) {
       const key = e.type === "change" ? `change:${e.changeTarget || "student"}` : e.type;
       fn = systemByType.get(key) || null;
       if (fn) fnId = fn.id;
     }
-
-    // Protected system functions cannot be disabled in a way that breaks core logic —
-    // if somehow disabled, still apply core type rules for integrity.
     const isProtected = fn?.kind === "system";
-    const affects = (isProtected
-      ? (e.type === "principal" ? "separate" :
-         (e.type === "change" ? "tracking" : "personal"))
-      : (fn?.affectsBalance || (
-          e.type === "principal" ? "separate" :
-          (e.type === "change" ? "tracking" : "personal")
-        )));
 
     if (fnId) {
       functionOriginal[fnId] = (functionOriginal[fnId] || 0) + amt;
       functionTotals[fnId] = (functionTotals[fnId] || 0) + amt;
-      if (e.settled) functionSettled[fnId] = (functionSettled[fnId] || 0) + amt;
+      if (e.type === "change" || e.type === "held") functionSettled[fnId] = (functionSettled[fnId] || 0) + changeStatus(e).returned;
+      else if (e.settled) functionSettled[fnId] = (functionSettled[fnId] || 0) + amt;
     }
     if (e.headingId) headingTotals[e.headingId] = (headingTotals[e.headingId] || 0) + amt;
-
-    // Skip non-protected disabled functions for balance impact only
+    if (e.owner) ownerTotals[e.owner] = (ownerTotals[e.owner] || 0) + amt;
     if (fn && fn.enabled === false && !isProtected) continue;
 
     if (e.type === "income") {
-      income += amt;
-      if (ch === "cash") { incomeCash += amt; if (affects === "personal") cashInHand += amt; }
-      else if (ch === "mobile") { incomeMobile += amt; if (affects === "personal") mobileBalance += amt; }
-      else if (ch === "bank") { incomeBank += amt; if (affects === "personal") bankBalance += amt; }
+      collection += amt;
+      if (ch === "cash") { collectionCash += amt; cashInHand += amt; }
+      else if (ch === "mobile") { collectionMobile += amt; mobileBalance += amt; }
+      else if (ch === "bank") { collectionBank += amt; bankBalance += amt; }
       const sess = e.session || "Unspecified";
       sessionBreakdown[sess] = (sessionBreakdown[sess] || 0) + amt;
       const cat = e.category || "General";
@@ -280,142 +143,220 @@ export function computeBoardMetrics(board) {
       expenses += amt;
       totalVouchers += 1;
       if (e.date === today) todayVouchers += 1;
-      if (affects === "personal") {
-        if (ch === "cash") { expenseCash += amt; cashInHand -= amt; }
-        else if (ch === "mobile") { expenseMobile += amt; mobileBalance -= amt; }
-        else if (ch === "bank") { expenseBank += amt; bankBalance -= amt; }
-      }
+      if (ch === "cash") { expenseCash += amt; cashInHand -= amt; }
+      else if (ch === "mobile") { expenseMobile += amt; mobileBalance -= amt; }
+      else if (ch === "bank") { expenseBank += amt; bankBalance -= amt; }
     } else if (e.type === "principal") {
       const src = e.sourceChannel || ch;
-      if (affects !== "tracking") applyChannel(src, amt, -1);
-      if (ch === "cash") givenPrincipalCash += amt;
-      else if (ch === "mobile") givenPrincipalMobile += amt;
-      else if (ch === "bank") givenPrincipalBank += amt;
+      applyChannel(src, amt, -1);
+      if (ch === "cash") handedOverCash += amt;
+      else if (ch === "mobile") handedOverMobile += amt;
+      else if (ch === "bank") handedOverBank += amt;
     } else if (e.type === "transfer") {
-      const fromCh = e.fromChannel || "cash";
-      const toCh = e.toChannel || "mobile";
-      if (affects === "personal") {
-        applyChannel(fromCh, amt, -1);
-        applyChannel(toCh, amt, 1);
-      }
+      applyChannel(e.fromChannel || "cash", amt, -1);
+      applyChannel(e.toChannel || "mobile", amt, 1);
     } else if (e.type === "change") {
       const target = e.changeTarget || fn?.changeTarget || "student";
-      const settled = !!e.settled;
-      if (!settled) {
-        if (target === "student") changeToStudent += amt;
-        else if (target === "principal") changeToPrincipal += amt;
-        else if (target === "hold") {
-          peopleOweMe += amt;
-          if (affects === "personal") applyChannel(ch, amt, -1);
-        }
-      } else if (target === "hold") {
-        if (affects === "personal") applyChannel(ch, amt, 1);
+      // Pending return: NOT income, NOT an expense. Total collection never changes.
+      // Outstanding reduces Available; a return (full or partial) restores it to the SAME board.
+      const st = changeStatus(e);
+      pendingGivenTotal += st.amount;
+      pendingReturnedTotal += st.returned;
+      if (target === "student") pendingStudent += st.outstanding;
+      else if (target === "principal") pendingPrincipal += st.outstanding;
+      else if (target === "hold") {
+        pendingHold += st.outstanding;
+        // Money leaves till when given; returns restore only up to original amount (capped in changeStatus)
+        applyChannel(ch, st.amount, -1);
+        for (const r of st.list) applyChannel(r.channel || ch, Number(r.amount) || 0, 1);
       }
+    } else if (e.type === "held") {
+      // Someone is holding collection money. Still part of the collection (Available unchanged),
+      // but it has left the till until they hand it back.
+      const st = changeStatus(e);
+      heldGivenTotal += st.amount;
+      heldReleasedTotal += st.returned;
+      heldEntriesOutstanding += st.outstanding;
+      if (st.outstanding > 0) {
+        const who = (e.holder || e.note || "Unnamed").trim() || "Unnamed";
+        holders[who] = (holders[who] || 0) + st.outstanding;
+      }
+      // Till out when held; each return restores cash only up to original (capped)
+      applyChannel(ch, st.amount, -1);
+      for (const r of st.list) applyChannel(r.channel || ch, Number(r.amount) || 0, 1);
     } else if (e.type === "custom") {
+      const affects = fn?.affectsBalance || "tracking";
       if (affects === "personal") applyChannel(ch, amt, 1);
     }
 
-    // Explicit links on custom (and non-breaking) functions
     if (fn && !isProtected && Array.isArray(fn.links) && fn.links.length) {
       for (const link of fn.links) {
         const targetFn = fnById.get(link.targetId);
-        if (!targetFn || targetFn.enabled === false) continue;
-        // Never let links mutate protected system totals
-        if (targetFn.kind === "system") continue;
+        if (!targetFn || targetFn.enabled === false || targetFn.deletedAt) continue;
         let delta = amt;
         switch (link.op) {
-          case "sub":
-          case "subtract": delta = -amt; break;
-          case "mul":
-          case "multiply": delta = amt * (Number(link.factor) || 1); break;
-          case "div":
-          case "divide": delta = amt / (Number(link.factor) || 1); break;
-          case "track":
-          case "tracking": delta = 0; break;
-          case "transfer":
-          case "add":
+          case "sub": case "subtract": delta = -amt; break;
+          case "mul": case "multiply": delta = amt * (Number(link.factor) || 1); break;
+          case "div": case "divide": delta = amt / (Number(link.factor) || 1); break;
+          case "track": case "tracking": delta = 0; break;
           default: delta = amt;
         }
-        if (delta !== 0) {
-          functionTotals[link.targetId] = (functionTotals[link.targetId] || 0) + delta;
-        }
+        if (delta !== 0) functionTotals[link.targetId] = (functionTotals[link.targetId] || 0) + delta;
       }
     }
   }
 
+  const handedOverTotal = handedOverCash + handedOverMobile + handedOverBank;
+  const pendingReturnsTotal = pendingStudent + pendingPrincipal + pendingHold;
+  const totalLiquid = cashInHand + mobileBalance + bankBalance;
+  const heldOutstanding = heldEntriesOutstanding + carryHeld;
+  const availableBalance = collection - expenses - pendingReturnsTotal - handedOverTotal;
+
   const iOweSir = Number(carry.iOweSir) || 0;
   const sirOwesMe = Number(carry.sirOwesMe) || 0;
-  const givenPrincipalTotal = givenPrincipalCash + givenPrincipalMobile + givenPrincipalBank;
-  const totalLiquid = cashInHand + mobileBalance + bankBalance;
-
-  const netPosition = (income - expenses) + iOweSir - sirOwesMe - givenPrincipalTotal;
+  const netPosition = (collection - expenses) + iOweSir - sirOwesMe - handedOverTotal;
   const stillToGivePrincipal = Math.max(0, netPosition);
   const currentSirOwesMe = netPosition < 0 ? Math.abs(netPosition) : 0;
 
-  // Remaining balance after deductions (Total Income stays as income)
-  const remainingBalance = Math.max(0, income - expenses - givenPrincipalTotal);
-  // Available cash excludes money temporarily unavailable (holds)
-  const availableCash = cashInHand;
-  const availableExcludingHolds = totalLiquid; // holds already reduced liquid when lent
-
+  // Aliases for existing cards / formulas
   return {
-    income,
-    incomeCash,
-    incomeMobile,
-    incomeBank,
-    expenses,
-    expenseCash,
-    expenseMobile,
-    expenseBank,
-    cashInHand,
-    mobileBalance,
-    bankBalance,
-    totalLiquid,
-    givenPrincipalCash,
-    givenPrincipalMobile,
-    givenPrincipalBank,
-    givenPrincipalTotal,
-    iOweSir,
-    sirOwesMe,
-    stillToGivePrincipal,
-    currentSirOwesMe,
-    netPosition,
-    changeToStudent,
-    changeToPrincipal,
-    peopleOweMe,
-    todayVouchers,
-    totalVouchers,
-    txCount: openEntries.length,
-    sessionBreakdown,
-    categoryBreakdown,
-    functionTotals,
-    functionOriginal,
-    functionSettled,
-    headingTotals,
-    remainingBalance,
-    availableCash,
-    availableExcludingHolds
+    collection, collectionCash, collectionMobile, collectionBank,
+    expenses, expenseCash, expenseMobile, expenseBank,
+    handedOverTotal, handedOverCash, handedOverMobile, handedOverBank,
+    pendingStudent, pendingPrincipal, pendingHold, pendingReturnsTotal,
+    pendingGivenTotal, pendingReturnedTotal, pendingOutstanding: pendingReturnsTotal,
+    heldGivenTotal, heldReleasedTotal, heldOutstanding, heldEntriesOutstanding, carryPendingHold, holders,
+    availableBalance, cashInHand, mobileBalance, bankBalance, totalLiquid,
+    income: collection, incomeCash: collectionCash, incomeMobile: collectionMobile, incomeBank: collectionBank,
+    givenPrincipalTotal: handedOverTotal, givenPrincipalCash: handedOverCash,
+    givenPrincipalMobile: handedOverMobile, givenPrincipalBank: handedOverBank,
+    stillToGivePrincipal, currentSirOwesMe, netPosition, iOweSir, sirOwesMe,
+    changeToStudent: pendingStudent, changeToPrincipal: pendingPrincipal, peopleOweMe: pendingHold,
+    remainingBalance: availableBalance,
+    todayVouchers, totalVouchers, txCount: openEntries.length,
+    sessionBreakdown, categoryBreakdown, functionTotals, functionOriginal, functionSettled,
+    headingTotals, ownerTotals
+  };
+}
+
+export function computeCombinedOverview() {
+  const main = computeBoardMetrics("main");
+  const fine = computeBoardMetrics("fine");
+  return {
+    main, fine,
+    totalCollection: main.collection + fine.collection,
+    totalExpenses: main.expenses + fine.expenses,
+    totalPendingReturns: main.pendingReturnsTotal + fine.pendingReturnsTotal,
+    totalHandedOver: main.handedOverTotal + fine.handedOverTotal,
+    totalAvailable: main.availableBalance + fine.availableBalance,
+    totalLiquid: main.totalLiquid + fine.totalLiquid
+  };
+}
+
+export function computeFunctionDashboard(functionId, board) {
+  const fn = (state.functions || []).find(f => f.id === functionId);
+  if (!fn) return null;
+  const metrics = computeBoardMetrics(board);
+  const entries = state.entries.filter(
+    e => e.board === board && !e.deletedAt && !e.closedId &&
+      (e.functionId === functionId ||
+        (!e.functionId && e.type === fn.entryType &&
+          (fn.entryType !== "change" || e.changeTarget === (fn.changeTarget || e.changeTarget))))
+  );
+  let originalTotal = 0, settledOrPaid = 0;
+  for (const e of entries) {
+    const amt = Number(e.amount) || 0;
+    originalTotal += amt;
+    if (e.type === "change" || e.type === "held") settledOrPaid += changeStatus(e).returned;
+    else if (e.settled) settledOrPaid += amt;
+  }
+  let labels = { total: "Original Total", settled: "Settled / Paid", remaining: "Remaining" };
+  let remaining = originalTotal - settledOrPaid;
+  if (fn.entryType === "income") {
+    labels = { total: "Total Collection", settled: "Expenses + Pending + Handed Over", remaining: "Available Balance" };
+    remaining = metrics.availableBalance;
+    settledOrPaid = metrics.expenses + metrics.pendingReturnsTotal + metrics.handedOverTotal;
+  } else if (fn.entryType === "expense") {
+    labels = { total: "Total Expenses", settled: "—", remaining: "Recorded total" };
+    remaining = originalTotal; settledOrPaid = 0;
+  } else if (fn.entryType === "principal") {
+    labels = { total: "Total Handed Over", settled: "—", remaining: "Still to hand over (board)" };
+    remaining = metrics.stillToGivePrincipal;
+  } else if (fn.entryType === "held") {
+    labels = { total: "Total Held by Others", settled: "Received back", remaining: "Still with others" };
+  } else if (fn.entryType === "change") {
+    const target = fn.changeTarget || "hold";
+    labels = {
+      total: target === "hold" ? "Total Held / Lent" : "Total Pending Return",
+      settled: "Returned / Released",
+      remaining: "Still outstanding"
+    };
+  }
+  return {
+    functionId, name: fn.name, entryType: fn.entryType, affectsBalance: fn.affectsBalance,
+    protected: fn.kind === "system", originalTotal, settledOrPaid, remaining, labels,
+    transactionCount: entries.length,
+    transactions: entries.sort((a, b) => (b.date || "").localeCompare(a.date || ""))
+  };
+}
+
+export function computeReconciliation(board) {
+  const m = computeBoardMetrics(board);
+  // Real cross-check: physical channel balances (built entry-by-entry) must equal
+  // what the collection arithmetic says should be physically on hand.
+  // Pending student/principal returns are still physically held, so they are added back.
+  const expectedLiquid = m.availableBalance + m.pendingStudent + m.pendingPrincipal + m.carryPendingHold - m.heldEntriesOutstanding;
+  const gap = Math.round((m.totalLiquid - expectedLiquid) * 100) / 100;
+  const physicalVsAvailable = Math.round((m.totalLiquid - m.availableBalance) * 100) / 100;
+  let status = "ok";
+  let message = `${board === "fine" ? "Fine" : "Main"} Collection is fully accounted for.`;
+  if (Math.abs(gap) > 0.02) {
+    if (gap < 0) {
+      status = "shortage";
+      message = `Shortage of ${fmtMoney(Math.abs(gap))} in ${board === "fine" ? "Fine" : "Main"} Collection. Resolve this discrepancy — it may result in a fine.`;
+    } else {
+      status = "surplus";
+      message = `Surplus of ${fmtMoney(gap)} in ${board === "fine" ? "Fine" : "Main"} Collection beyond recorded movements.`;
+    }
+  }
+  return {
+    status, message, gap, board,
+    collection: m.collection, expenses: m.expenses,
+    pendingReturns: m.pendingReturnsTotal, handedOver: m.handedOverTotal,
+    availableBalance: m.availableBalance, totalLiquid: m.totalLiquid, physicalVsAvailable,
+    explained: {
+      expenses: m.expenses, pendingStudent: m.pendingStudent,
+      pendingPrincipal: m.pendingPrincipal, pendingHold: m.pendingHold,
+      handedOver: m.handedOverTotal
+    }
   };
 }
 
 export const FORMULA_VARIABLES = [
-  { key: "income", label: "Total Income (original)" },
-  { key: "expenses", label: "Total Vouchers/Expenses" },
-  { key: "remainingBalance", label: "Remaining Balance after deductions" },
+  { key: "collection", label: "Total Collection" },
+  { key: "income", label: "Total Collection (alias)" },
+  { key: "expenses", label: "Total Expenses" },
+  { key: "availableBalance", label: "Available Balance" },
+  { key: "remainingBalance", label: "Available Balance (alias)" },
+  { key: "pendingReturnsTotal", label: "Pending Returns (all)" },
+  { key: "pendingStudent", label: "Pending Return to Students" },
+  { key: "pendingPrincipal", label: "Pending Return to Principal" },
+  { key: "pendingHold", label: "Money on Hold / Lent" },
+  { key: "pendingGivenTotal", label: "Total Given Out (pending returns, this cycle)" },
+  { key: "pendingReturnedTotal", label: "Total Returned (this cycle)" },
+  { key: "heldOutstanding", label: "Money Held by Others (still outstanding)" },
+  { key: "heldGivenTotal", label: "Total Given to Holders (this cycle)" },
+  { key: "heldReleasedTotal", label: "Received Back from Holders (this cycle)" },
+  { key: "handedOverTotal", label: "Amount Handed Over" },
+  { key: "givenPrincipalTotal", label: "Amount Handed Over (alias)" },
+  { key: "stillToGivePrincipal", label: "Still to Hand Over (net)" },
   { key: "cashInHand", label: "Cash in Hand" },
   { key: "mobileBalance", label: "Mobile Banking Balance" },
   { key: "bankBalance", label: "Bank Balance" },
-  { key: "totalLiquid", label: "Total Cash + Mobile + Bank" },
-  { key: "givenPrincipalTotal", label: "Given to Principal (Total)" },
-  { key: "givenPrincipalCash", label: "Given to Principal (Cash)" },
-  { key: "givenPrincipalMobile", label: "Given to Principal (Mobile)" },
-  { key: "stillToGivePrincipal", label: "Still to Give Principal" },
-  { key: "iOweSir", label: "Carry-Over: I Owe Sir" },
-  { key: "sirOwesMe", label: "Carry-Over: Sir Owes Me" },
-  { key: "currentSirOwesMe", label: "Net Sir Owes Me" },
-  { key: "changeToStudent", label: "Change to Return (Student)" },
-  { key: "changeToPrincipal", label: "Change to Return (Principal)" },
-  { key: "peopleOweMe", label: "People Owe Me (Holds)" },
+  { key: "totalLiquid", label: "Physical Liquid (Cash+Mobile+Bank)" },
+  { key: "changeToStudent", label: "Pending Student Change" },
+  { key: "changeToPrincipal", label: "Pending Principal Change" },
+  { key: "peopleOweMe", label: "Money on Hold" },
   { key: "todayVouchers", label: "Today's Voucher Count" },
   { key: "totalVouchers", label: "Total Voucher Count" },
   { key: "txCount", label: "Open Entries Count" }
@@ -424,29 +365,16 @@ export const FORMULA_VARIABLES = [
 export function evaluateFormula(expr, metrics) {
   if (!expr || typeof expr !== "string") return 0;
   let replaced = expr.trim();
-  replaced = replaced.replace(/functionTotal:([a-zA-Z0-9_-]+)/g, (_, id) => {
-    const v = metrics.functionTotals?.[id];
-    return `(${Number(v) || 0})`;
-  });
-  replaced = replaced.replace(/headingTotal:([a-zA-Z0-9_-]+)/g, (_, id) => {
-    const v = metrics.headingTotals?.[id];
-    return `(${Number(v) || 0})`;
-  });
+  replaced = replaced.replace(/functionTotal:([a-zA-Z0-9_-]+)/g, (_, id) => `(${Number(metrics.functionTotals?.[id]) || 0})`);
+  replaced = replaced.replace(/headingTotal:([a-zA-Z0-9_-]+)/g, (_, id) => `(${Number(metrics.headingTotals?.[id]) || 0})`);
   const keys = Object.keys(metrics).filter(k => typeof metrics[k] === "number").sort((a, b) => b.length - a.length);
-  for (const k of keys) {
-    const re = new RegExp(`\\b${k}\\b`, "g");
-    replaced = replaced.replace(re, `(${Number(metrics[k]) || 0})`);
-  }
-  if (!/^[0-9+\-*/%.()\s]+$/.test(replaced)) {
-    throw new Error("Invalid formula syntax or unknown variable");
-  }
+  for (const k of keys) replaced = replaced.replace(new RegExp(`\\b${k}\\b`, "g"), `(${Number(metrics[k]) || 0})`);
+  if (!/^[0-9+\-*/%.()\s]+$/.test(replaced)) throw new Error("Invalid formula syntax or unknown variable");
   try {
     const result = Function(`"use strict"; return (${replaced});`)();
     if (typeof result !== "number" || !Number.isFinite(result)) return 0;
     return result;
-  } catch {
-    throw new Error("Could not calculate formula");
-  }
+  } catch { throw new Error("Could not calculate formula"); }
 }
 
 export function interpolateSubtitle(tpl, metrics) {

@@ -1,5 +1,5 @@
-import { state, commit, defaultCards, replaceAllState, softDeleteEntity, logAudit, saveLocal } from "./store.js";
-import { computeBoardMetrics, computeReconciliation, evaluateFormula, interpolateSubtitle, fmtMoney } from "./engine.js";
+import { state, commit, defaultCards, replaceAllState, softDeleteEntity, logAudit, saveLocal, escapeHtml as esc, pushVersion } from "./store.js";
+import { changeStatus, computeBoardMetrics, computeReconciliation, computeCombinedOverview, evaluateFormula, interpolateSubtitle, fmtMoney } from "./engine.js";
 import {
   openEntryModal,
   openFormulaCardModal,
@@ -9,7 +9,8 @@ import {
   openManageFunctionsModal,
   openFullHistoryModal,
   openFunctionDetailsModal,
-  openTransactionHistoryModal
+  openTransactionHistoryModal,
+  openReturnModal
 } from "./ui-modals.js";
 import * as Sync from "./services/github-sync.js";
 
@@ -28,12 +29,12 @@ export function renderApp() {
       <header class="topbar">
         <div class="brand">
           <span class="brand-badge">৳ FAS</span>
-          <span>Financial Accountability</span>
+          <span>Collection Accountability</span>
         </div>
 
         <div class="board-switch">
-          <button class="board-tab ${board === "main" ? "active" : ""}" data-board="main">Main Board</button>
-          <button class="board-tab ${board === "fine" ? "active" : ""}" data-board="fine">Fine Board</button>
+          <button class="board-tab ${board === "main" ? "active" : ""}" data-board="main">Main Collection</button>
+          <button class="board-tab ${board === "fine" ? "active" : ""}" data-board="fine">Fine Collection</button>
         </div>
 
         <div class="toolbar">
@@ -76,6 +77,7 @@ function renderDashboardView(board, metrics) {
   const boardCfg = state.boards[board];
   const openEntries = state.entries.filter(e => e.board === board && !e.closedId && !e.deletedAt).slice(0, 12);
   const recon = computeReconciliation(board);
+  const combined = computeCombinedOverview();
 
   const visibleCards = boardCfg.cards.filter(c => {
     if (editLayoutMode) return true;
@@ -93,10 +95,10 @@ function renderDashboardView(board, metrics) {
   return `
     <div class="quick-bar">
       ${boardCfg.quickActions.map(qa => `
-        <button class="btn sm ${qa.color || "sky"}" data-qa="${qa.id}">${qa.label}</button>
+        <button class="btn sm ${qa.color || "sky"}" data-qa="${esc(qa.id)}">${esc(qa.label)}</button>
       `).join("")}
       <button class="btn sm" id="btn-custom-entry">+ Custom Entry</button>
-      <span style="margin-left:auto" class="pill">Today's Vouchers: <strong>${metrics.todayVouchers}</strong></span>
+      <span style="margin-left:auto" class="pill">Today's expense vouchers: <strong>${metrics.todayVouchers}</strong></span>
     </div>
 
     
@@ -108,14 +110,22 @@ function renderDashboardView(board, metrics) {
             ? `<span class="pill" style="background:var(--rose-soft);color:var(--rose)">⚠ Shortage ${fmtMoney(Math.abs(recon.gap))}</span>`
             : `<span class="pill" style="background:var(--amber-soft);color:var(--amber)">Surplus ${fmtMoney(recon.gap)}</span>`}
       </div>
-      <div class="recon-msg">${recon.message}</div>
+      <div class="recon-msg">${esc(recon.message)}</div>
       <div class="recon-meta">
-        Total Income <strong>${fmtMoney(metrics.income)}</strong>
+        Collection <strong>${fmtMoney(metrics.collection ?? metrics.income)}</strong>
         · Expenses <strong>${fmtMoney(metrics.expenses)}</strong>
-        · Remaining <strong>${fmtMoney(metrics.remainingBalance ?? (metrics.income - metrics.expenses))}</strong>
-        · Liquid <strong>${fmtMoney(metrics.totalLiquid)}</strong>
-        · Holds <strong>${fmtMoney(metrics.peopleOweMe)}</strong>
+        · Pending Returns <strong>${fmtMoney(metrics.pendingReturnsTotal ?? 0)}</strong>
+        · Handed Over <strong>${fmtMoney(metrics.handedOverTotal ?? metrics.givenPrincipalTotal)}</strong>
+        · Available <strong>${fmtMoney(metrics.availableBalance ?? metrics.remainingBalance)}</strong>
       </div>
+    </div>
+
+
+    <div class="combined-overview">
+      <div class="co-item"><span>Main Available</span><strong>${fmtMoney(combined.main.availableBalance)}</strong></div>
+      <div class="co-item"><span>Fine Available</span><strong>${fmtMoney(combined.fine.availableBalance)}</strong></div>
+      <div class="co-item"><span>Combined Collection</span><strong>${fmtMoney(combined.totalCollection)}</strong></div>
+      <div class="co-item"><span>Combined Available</span><strong>${fmtMoney(combined.totalAvailable)}</strong></div>
     </div>
 
     <div class="kpi-grid" id="kpi-grid">
@@ -137,12 +147,12 @@ function renderDashboardView(board, metrics) {
             <div>
               <div class="kpi-head">
                 <span class="kpi-title" ${card.functionId ? `data-fn-details="${card.functionId}" style="cursor:pointer" title="Open details"` : ""}>
-                  <span class="accent-dot"></span>${card.title}
+                  <span class="accent-dot"></span>${esc(card.title)}
                 </span>
                 ${editLayoutMode ? `<span class="pill" data-size-badge="${card.id}">${cols}w × ${rows}h</span>` : ""}
               </div>
               <div class="kpi-val">${displayVal}</div>
-              ${(errTxt || sub) ? `<div class="kpi-sub">${errTxt || sub}</div>` : ""}
+              ${(errTxt || sub) ? `<div class="kpi-sub">${esc(errTxt || sub)}</div>` : ""}
             </div>
 
             ${editLayoutMode ? `
@@ -167,6 +177,26 @@ function renderDashboardView(board, metrics) {
         `;
       }).join("")}
     </div>
+
+    ${(() => {
+      const held = state.entries.filter(e => e.board === board && e.type === "held" && !e.closedId && !e.deletedAt && changeStatus(e).outstanding > 0);
+      if (!held.length && !(metrics.heldOutstanding > 0)) return "";
+      return `<div class="section-box">
+        <div class="section-head">
+          <h3 class="section-title">Who Is Holding Money (${board.toUpperCase()})</h3>
+          <span style="font-size:0.8rem;color:var(--text-dim)">Total with others: <strong>${fmtMoney(metrics.heldOutstanding)}</strong></span>
+        </div>
+        ${held.length ? `<div class="table-wrap"><table>
+          <thead><tr><th>Holder</th><th>Date</th><th>Held</th><th>Still with them</th><th></th></tr></thead>
+          <tbody>${held.map(e => { const st = changeStatus(e); return `<tr>
+            <td><strong>${esc(e.holder || "Unnamed")}</strong>${e.note ? `<div style="font-size:0.75rem;color:var(--text-dim)">${esc(e.note)}</div>` : ""}</td>
+            <td>${esc(e.date)}</td><td>${fmtMoney(st.amount)}</td>
+            <td><strong style="color:var(--amber)">${fmtMoney(st.outstanding)}</strong></td>
+            <td><button class="btn xs emerald" data-settle="${e.id}">Received Back</button></td></tr>`; }).join("")}</tbody>
+        </table></div>` : ""}
+        ${metrics.heldOutstanding > metrics.heldEntriesOutstanding ? `<p style="font-size:0.78rem;color:var(--text-dim);margin:6px 0 0">Includes ${fmtMoney(metrics.heldOutstanding - metrics.heldEntriesOutstanding)} carried forward from the previous cycle.</p>` : ""}
+      </div>`;
+    })()}
 
     <div class="section-box">
       <div class="section-head">
@@ -202,21 +232,21 @@ function renderEntriesTable(entries) {
               <td>${e.date}</td>
               <td><span class="pill ${e.type}">${e.type.toUpperCase()}</span> ${e.closedId ? `<span class="pill">CLOSED</span>` : ""} ${e.deletedAt ? `<span class="pill">DELETED</span>` : ""}</td>
               <td>
-                <strong>${e.category || (e.type === "principal" ? "Given to Principal" : e.type === "transfer" ? `${e.fromChannel} → ${e.toChannel}` : e.changeTarget)}</strong>
-                ${e.session ? `<div style="font-size:0.75rem;color:var(--text-dim)">Session: ${e.session}</div>` : ""}
+                <strong>${esc(e.category || (e.type === "principal" ? "Given to Principal" : e.type === "transfer" ? `${e.fromChannel} → ${e.toChannel}` : e.type === "held" ? `Held by ${e.holder || "someone"}` : e.type === "change" ? ({ student: "Return to Student", principal: "Return to Principal", hold: "Lent / On Hold" }[e.changeTarget] || e.changeTarget) : "Custom / Tracking"))}</strong>
+                ${e.session ? `<div style="font-size:0.75rem;color:var(--text-dim)">Session: ${esc(e.session)}</div>` : ""}
               </td>
-              <td>${e.channel}${e.type === "principal" && e.sourceChannel && e.sourceChannel !== e.channel ? ` (from ${e.sourceChannel})` : ""}</td>
+              <td>${esc(e.type === "transfer" ? "" : e.channel)}${e.type === "principal" && e.sourceChannel && e.sourceChannel !== e.channel ? ` (from ${esc(e.sourceChannel)})` : ""}</td>
               <td>
-                ${e.voucherNo ? `<span class="pill">#${e.voucherNo}</span> ` : ""}
-                ${e.note || "—"}
-                ${e.type === "change" ? `<span class="pill">${e.settled ? "Settled" : "Pending"}</span>` : ""}
+                ${e.voucherNo ? `<span class="pill">#${esc(e.voucherNo)}</span> ` : ""}
+                ${esc(e.note) || "—"}
+                ${(e.type === "change" || e.type === "held") ? (() => { const st = changeStatus(e); const h = e.type === "held"; return `<div style="font-size:0.74rem;color:var(--text-dim);margin-top:3px">${h ? "Held" : "Given"} ${fmtMoney(st.amount)} · ${h ? "Received back" : "Returned"} ${fmtMoney(st.returned)} · <strong style="color:${st.outstanding > 0 ? "var(--amber)" : "var(--green)"}">${h ? "Still with holder" : "Outstanding"} ${fmtMoney(st.outstanding)}</strong></div>`; })() : ""}
               </td>
               <td><strong>${fmtMoney(e.amount)}</strong></td>
               <td style="white-space:nowrap">
-                ${e.type === "change" && !e.settled && !e.deletedAt ? `<button class="btn xs emerald" data-settle="${e.id}">Mark Returned</button>` : ""}
+                ${(e.type === "change" || e.type === "held") && !e.deletedAt && changeStatus(e).outstanding > 0 ? `<button class="btn xs emerald" data-settle="${e.id}">${e.type === "held" ? "Received Back" : "Record Return"}</button>` : ""}
                 <button class="btn xs" data-tx-hist="${e.id}">Hist</button>
                 <button class="btn xs" data-edit-tx="${e.id}">Edit</button>
-                ${!e.deletedAt ? `<button class="btn xs danger" data-del-tx="${e.id}">Del</button>` : ""}
+                ${!e.deletedAt ? `<button class="btn xs danger" data-del-tx="${e.id}">Del</button>` : `<button class="btn xs emerald" data-undel-tx="${e.id}">Restore</button>`}
               </td>
             </tr>
           `).join("")}
@@ -253,8 +283,8 @@ function renderHistoryView(board) {
               <tr>
                 <td style="font-size:0.78rem;color:var(--text-dim)">${new Date(a.at).toLocaleString()}</td>
                 <td><span class="pill">${(a.board || "").toUpperCase()}</span></td>
-                <td><strong>${a.action}</strong></td>
-                <td>${a.detail || ""}</td>
+                <td><strong>${esc(a.action)}</strong></td>
+                <td>${esc(a.detail)}</td>
                 <td>${a.entityType || "—"}</td>
               </tr>
             `).join("")}
@@ -296,12 +326,12 @@ function renderClosingsView(board) {
                   <td>${fmtMoney(c.closedExpenses)}</td>
                   <td>${fmtMoney(c.closedPrincipal)}</td>
                   <td style="font-size:0.8rem">
-                    I Owe Sir: <strong>${fmtMoney(c.carryNext.iOweSir)}</strong> ·
-                    Sir Owes Me: <strong>${fmtMoney(c.carryNext.sirOwesMe)}</strong><br>
-                    Student Change: <strong>${fmtMoney(c.carryNext.changeToStudent)}</strong> ·
-                    Principal Change: <strong>${fmtMoney(c.carryNext.changeToPrincipal)}</strong>
+                    ${c.carryNext?.heldMoney ? `Held by Others: <strong>${fmtMoney(c.carryNext.heldMoney)}</strong><br>` : ""}I Owe Sir: <strong>${fmtMoney(c.carryNext?.iOweSir)}</strong> ·
+                    Sir Owes Me: <strong>${fmtMoney(c.carryNext?.sirOwesMe)}</strong><br>
+                    Student Change: <strong>${fmtMoney(c.carryNext?.changeToStudent)}</strong> ·
+                    Principal Change: <strong>${fmtMoney(c.carryNext?.changeToPrincipal)}</strong>${c.carryNext?.pendingHold ? ` · On Hold: <strong>${fmtMoney(c.carryNext.pendingHold)}</strong>` : ""}
                   </td>
-                  <td>${c.note || "—"}</td>
+                  <td>${esc(c.note) || "—"}</td>
                 </tr>
               `).join("")}
             </tbody>
@@ -328,14 +358,14 @@ function renderCashCounterView(metrics) {
           <div class="field" style="flex-direction:row;align-items:center;justify-content:space-between;background:var(--bg);padding:8px 12px;border-radius:10px;border:1px solid var(--border)">
             <strong>৳${d} Note</strong>
             <input type="number" min="0" data-denom="${d}" value="${state.cashCounter[d] || 0}" style="width:90px;text-align:right">
-            <span style="min-width:95px;text-align:right;color:var(--accent)">${fmtMoney(d * (state.cashCounter[d] || 0))}</span>
+            <span data-denom-amt="${d}" style="min-width:95px;text-align:right;color:var(--accent)">${fmtMoney(d * (state.cashCounter[d] || 0))}</span>
           </div>
         `).join("")}
       </div>
       <div style="margin-top:16px;padding:14px;background:var(--surface-soft);border:1px solid var(--border);border-radius:12px;display:flex;flex-wrap:wrap;justify-content:space-between;gap:12px">
-        <div>Physical Counted Cash: <strong>${fmtMoney(physicalTotal)}</strong></div>
-        <div>Dashboard Cash in Hand: <strong>${fmtMoney(metrics.cashInHand)}</strong></div>
-        <div>Difference: <strong style="color:${diff === 0 ? "var(--green)" : "var(--rose)"}">${fmtMoney(diff)}</strong></div>
+        <div>Physical Counted Cash: <strong id="cc-physical">${fmtMoney(physicalTotal)}</strong></div>
+        <div>Dashboard Cash in Hand (${state.activeBoard.toUpperCase()}): <strong>${fmtMoney(metrics.cashInHand)}</strong></div>
+        <div>Difference: <strong id="cc-diff" style="color:${Math.abs(diff) < 0.005 ? "var(--green)" : "var(--rose)"}">${fmtMoney(diff)}</strong></div>
       </div>
     </div>
   `;
@@ -346,7 +376,7 @@ function renderSettingsView(board) {
     <div class="form-grid">
       <div class="section-box">
         <h3 class="section-title">Academic Sessions</h3>
-        <p style="font-size:0.82rem;color:var(--text-soft)">Available: ${state.sessions.join(", ")}</p>
+        <p style="font-size:0.82rem;color:var(--text-soft)">Available: ${esc(state.sessions.join(", "))}</p>
         <form id="add-session-form" style="display:flex;gap:8px">
           <input type="text" name="session" placeholder="e.g. 2027-2028" required style="flex:1">
           <button class="btn primary" type="submit">Add Session</button>
@@ -355,7 +385,7 @@ function renderSettingsView(board) {
 
       <div class="section-box">
         <h3 class="section-title">Add Fee Category (${board.toUpperCase()})</h3>
-        <p style="font-size:0.82rem;color:var(--text-soft)">Current: ${state.feeCategories[board].join(", ")}</p>
+        <p style="font-size:0.82rem;color:var(--text-soft)">Current: ${esc(state.feeCategories[board].join(", "))}</p>
         <form id="add-cat-form" style="display:flex;gap:8px">
           <input type="text" name="cat" placeholder="e.g. Practical Fee" required style="flex:1">
           <button class="btn primary" type="submit">Add Category</button>
@@ -539,6 +569,8 @@ function bindGlobalEvents(board) {
 
   document.querySelectorAll("[data-del-card]").forEach(btn => {
     btn.onclick = () => {
+      const target = state.boards[board].cards.find(c => c.id === btn.dataset.delCard);
+      if (!confirm(`Remove the card "${target?.title || ""}" from the dashboard?\n(You can bring back the originals with "Reset Cards" in Settings.)`)) return;
       state.boards[board].cards = state.boards[board].cards.filter(c => c.id !== btn.dataset.delCard);
       commit("Deleted card", btn.dataset.delCard, board);
       renderApp();
@@ -585,6 +617,22 @@ function bindGlobalEvents(board) {
     };
   });
 
+  document.querySelectorAll("[data-undel-tx]").forEach(btn => {
+    btn.onclick = () => {
+      const tx = state.entries.find(x => x.id === btn.dataset.undelTx);
+      if (!tx) return;
+      const before = JSON.parse(JSON.stringify(tx));
+      pushVersion(tx, "restore-from-delete");
+      tx.deletedAt = null;
+      tx.updatedAt = new Date().toISOString();
+      commit("Restored deleted entry", `${tx.type} ৳${tx.amount}`, tx.board, {
+        entityType: "transaction", entityId: tx.id, before, after: JSON.parse(JSON.stringify(tx))
+      });
+      showToast("Entry restored");
+      renderApp();
+    };
+  });
+
   document.querySelectorAll("[data-tx-hist]").forEach(btn => {
     btn.onclick = () => openTransactionHistoryModal(btn.dataset.txHist);
   });
@@ -597,25 +645,28 @@ function bindGlobalEvents(board) {
   });
 
   document.querySelectorAll("[data-settle]").forEach(btn => {
-    btn.onclick = () => {
-      const tx = state.entries.find(x => x.id === btn.dataset.settle);
-      if (tx) {
-        tx.settled = true;
-        tx.updatedAt = new Date().toISOString();
-        commit("Settled change/hold", `৳${tx.amount} (${tx.note || tx.changeTarget})`, board);
-        showToast("Marked as returned/settled");
-        renderApp();
-      }
-    };
+    btn.onclick = () => openReturnModal(btn.dataset.settle);
   });
 
   // Cash counter
   document.querySelectorAll("[data-denom]").forEach(inp => {
     inp.oninput = () => {
-      state.cashCounter[inp.dataset.denom] = Math.max(0, Number(inp.value) || 0);
-      commit();
-      renderApp();
+      const d = inp.dataset.denom;
+      state.cashCounter[d] = Math.max(0, Math.floor(Number(inp.value) || 0));
+      saveLocal();
+      // update only the numbers — a full re-render would drop keyboard focus
+      const denoms = Object.keys(state.cashCounter).map(Number);
+      const physical = denoms.reduce((s, k) => s + k * (Number(state.cashCounter[k]) || 0), 0);
+      const amt = document.querySelector(`[data-denom-amt="${d}"]`);
+      if (amt) amt.textContent = fmtMoney(Number(d) * state.cashCounter[d]);
+      const cash = computeBoardMetrics(state.activeBoard).cashInHand;
+      const diff = physical - cash;
+      const pEl = document.getElementById("cc-physical");
+      const dEl = document.getElementById("cc-diff");
+      if (pEl) pEl.textContent = fmtMoney(physical);
+      if (dEl) { dEl.textContent = fmtMoney(diff); dEl.style.color = Math.abs(diff) < 0.005 ? "var(--green)" : "var(--rose)"; }
     };
+    inp.onchange = () => { commit(); };
   });
   if (document.getElementById("btn-reset-counter")) {
     document.getElementById("btn-reset-counter").onclick = () => {
@@ -630,24 +681,24 @@ function bindGlobalEvents(board) {
     document.getElementById("add-session-form").onsubmit = e => {
       e.preventDefault();
       const val = new FormData(e.target).get("session").trim();
-      if (val && !state.sessions.includes(val)) {
-        state.sessions.push(val);
-        commit("Added session", val, board);
-        showToast(`Added session ${val}`);
-        renderApp();
-      }
+      if (!val) return;
+      if (state.sessions.includes(val)) { showToast("That session already exists", "error"); return; }
+      state.sessions.push(val);
+      commit("Added session", val, board);
+      showToast(`Added session ${val}`);
+      renderApp();
     };
   }
   if (document.getElementById("add-cat-form")) {
     document.getElementById("add-cat-form").onsubmit = e => {
       e.preventDefault();
       const val = new FormData(e.target).get("cat").trim();
-      if (val && !state.feeCategories[board].includes(val)) {
-        state.feeCategories[board].push(val);
-        commit("Added fee category", val, board);
-        showToast(`Added category ${val}`);
-        renderApp();
-      }
+      if (!val) return;
+      if (state.feeCategories[board].includes(val)) { showToast("That category already exists", "error"); return; }
+      state.feeCategories[board].push(val);
+      commit("Added fee category", val, board);
+      showToast(`Added category ${val}`);
+      renderApp();
     };
   }
   if (document.getElementById("btn-dl-json")) {
@@ -686,7 +737,7 @@ function bindGlobalEvents(board) {
         preA.click();
         logAudit("Pre-restore backup created", file.name, board);
         replaceAllState(parsed);
-        logAudit("Restored from backup", file.name, board);
+        commit("Restored from backup", file.name, board);
         showToast("Backup restored successfully (pre-restore copy downloaded)");
         renderApp();
       } catch {
@@ -696,6 +747,7 @@ function bindGlobalEvents(board) {
   }
   if (document.getElementById("btn-reset-cards")) {
     document.getElementById("btn-reset-cards").onclick = () => {
+      if (!confirm("Reset all dashboard cards for this board to the defaults? Custom formula cards will be removed.")) return;
       state.boards[board].cards = defaultCards(board);
       commit("Reset dashboard cards", board, board);
       showToast("Cards reset to clean default");
@@ -706,9 +758,10 @@ function bindGlobalEvents(board) {
     document.getElementById("btn-export-csv").onclick = () => {
       const rows = [["ID", "Board", "Date", "Type", "Session", "Category", "Channel", "Amount", "Note", "ClosedID"]];
       for (const x of state.entries.filter(e => e.board === board)) {
-        rows.push([x.id, x.board, x.date, x.type, x.session || "", x.category || "", x.channel, x.amount, (x.note || "").replace(/,/g, " "), x.closedId || "OPEN"]);
+        rows.push([x.id, x.board, x.date, x.type, x.session || "", x.category || "", x.channel, x.amount, x.note || "", x.deletedAt ? "DELETED" : (x.closedId || "OPEN")]);
       }
-      const csv = rows.map(r => r.join(",")).join("\n");
+      const cell = v => { const t = String(v ?? ""); return /[",\n\r]/.test(t) ? `"${t.replace(/"/g, '""')}"` : t; };
+      const csv = "\uFEFF" + rows.map(r => r.map(cell).join(",")).join("\r\n");
       const a = document.createElement("a");
       a.href = URL.createObjectURL(new Blob([csv], { type: "text/csv" }));
       a.download = `${board}-ledger-${new Date().toISOString().slice(0, 10)}.csv`;

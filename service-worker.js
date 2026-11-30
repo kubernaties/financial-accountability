@@ -1,4 +1,4 @@
-const CACHE = "fin-accountability-studio-v2";
+const CACHE = "fin-accountability-studio-v3";
 const ASSETS = [
   "./",
   "./index.html",

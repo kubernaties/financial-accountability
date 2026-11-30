@@ -70,7 +70,7 @@ export function defaultFunctions(board) {
     },
     {
       id: `${board}-fn-hold`,
-      name: "Pending Hold / Lent",
+      name: "Given Out / Lent (to get back)",
       board,
       kind: "system",
       entryType: "change",
@@ -110,21 +110,6 @@ export function defaultFunctions(board) {
       enabled: true,
       affectsBalance: "tracking",
       description: "Pending change related to Principal",
-      links: [],
-      createdAt: new Date().toISOString(),
-      updatedAt: new Date().toISOString(),
-      deletedAt: null,
-      versions: []
-    },
-    {
-      id: `${board}-fn-held`,
-      name: "Money Held by Others",
-      board,
-      kind: "system",
-      entryType: "held",
-      enabled: true,
-      affectsBalance: "tracking",
-      description: "Collection money that someone is holding for you (still part of the collection, not in the cash drawer)",
       links: [],
       createdAt: new Date().toISOString(),
       updatedAt: new Date().toISOString(),
@@ -194,7 +179,7 @@ export function holdMoneyAction(board) {
 export function pendingReturnCard(board) {
   return {
     id: `${board}-card-pending`,
-    title: "Pending Returns (Given Out)",
+    title: "Given Out / Pending (to get back)",
     subtitle: "Given ৳{pendingGivenTotal} · Returned ৳{pendingReturnedTotal} · Outstanding ৳{pendingReturnsTotal}",
     formula: "pendingReturnsTotal",
     cols: 6,
@@ -209,7 +194,7 @@ export function pendingReturnCard(board) {
 export function giveMoneyAction(board) {
   return {
     id: `qa-${board}-give`,
-    label: "Give Money (Pending Return)",
+    label: "Give Money Out (to get back)",
     color: "amber",
     presetType: "change",
     presetChannel: "cash",
@@ -227,11 +212,9 @@ function ensurePendingFeatures(b, board) {
   }
   b.quickActions = b.quickActions || [];
   if (!b.quickActions.some(q => q.id === `qa-${board}-give`)) b.quickActions.push(giveMoneyAction(board));
-  if (!b.cards.some(c => c.id === `${board}-card-held`)) {
-    const i = b.cards.findIndex(c => c.id === `${board}-card-pending`);
-    b.cards.splice(i >= 0 ? i + 1 : b.cards.length, 0, heldCard(board));
-  }
-  if (!b.quickActions.some(q => q.id === `qa-${board}-hold`)) b.quickActions.push(holdMoneyAction(board));
+  // Hold-by-others was removed: drop its card / button if an earlier version added them
+  b.cards = b.cards.filter(c => c.id !== `${board}-card-held`);
+  b.quickActions = b.quickActions.filter(q => q.id !== `qa-${board}-hold`);
   return b;
 }
 
@@ -268,7 +251,7 @@ export function defaultCards(board) {
     {
       id: `${board}-card-remaining`,
       title: "Available Balance",
-      subtitle: "Collection − Expenses − Pending − Handed Over",
+      subtitle: "Collection − Expenses − Pending − Held − Handed Over",
       formula: "availableBalance",
       cols: 3,
       rows: 1,
@@ -314,8 +297,7 @@ export function defaultCards(board) {
       hidden: false,
       autoHideZero: true
     },
-    pendingReturnCard(board),
-    heldCard(board)
+    pendingReturnCard(board)
   ];
 }
 
@@ -323,7 +305,6 @@ export function defaultQuickActions(board) {
   if (board === "fine") {
     return [
       giveMoneyAction("fine"),
-      holdMoneyAction("fine"),
       {
         id: "qa-fine-cash",
         label: "+ Collect Fine (Cash)",
@@ -366,7 +347,6 @@ export function defaultQuickActions(board) {
   }
   return [
     giveMoneyAction("main"),
-    holdMoneyAction("main"),
     {
       id: "qa-main-collect",
       label: "+ Collect Income",
@@ -417,10 +397,30 @@ export function defaultQuickActions(board) {
   ];
 }
 
+/** Ready-made college events (extendable from the entry form; new ones are remembered) */
+export const DEFAULT_EVENTS = [
+  "Admission", "Orientation / Freshers' Welcome", "Class Test / Terminal Exam", "Mid-term Exam", "Final / Board Exam",
+  "Form Fill-up", "Result Publication", "Certificate / Testimonial Distribution", "Annual Sports", "Cultural Program",
+  "Annual Picnic / Study Tour", "National Day (21 Feb / 26 Mar / 16 Dec)", "Farewell / Reception", "Seminar / Workshop",
+  "Parent / Teacher Meeting", "Governing Body / Staff Meeting", "Inspection / Visit (DG / Board / Ministry)",
+  "Repair & Maintenance", "Office / Daily Running", "Library", "Lab / Practical", "Other Event"
+];
+
+/** Ready-made reasons for giving money out (advance) — also extendable */
+export const DEFAULT_REASONS = [
+  "Advance for work", "Advance for purchase / shopping", "Advance for event arrangement", "Principal's order",
+  "Teacher / Staff advance", "Student change to return", "Printing / Photocopy work", "Stationery / Materials",
+  "Food / Tea / Hospitality", "Transport / Conveyance", "Repair / Maintenance work", "Electrician / Plumber / Labour",
+  "Decoration / Stage / Sound", "Exam duty / Invigilation", "Mobile banking charge / Cash-out fee",
+  "Refund to student", "Temporary loan", "Other reason"
+];
+
 export function defaultState() {
   return {
     version: 3,
     activeBoard: "main",
+    events: [...DEFAULT_EVENTS],
+    reasons: [...DEFAULT_REASONS],
     sessions: ["2023-2024", "2024-2025", "2025-2026", "2026-2027"],
     feeCategories: {
       main: [
@@ -477,7 +477,10 @@ export function defaultState() {
       { id: "acct-principal", name: "Principal", kind: "party", board: null, protected: true },
       { id: "acct-institution", name: "Institution", kind: "party", board: null, protected: true }
     ],
-    cashCounter: { 1000: 0, 500: 0, 200: 0, 100: 0, 50: 0, 20: 0, 10: 0, 5: 0, 2: 0, 1: 0 }
+    cashCounters: {
+      main: { 1000: 0, 500: 0, 200: 0, 100: 0, 50: 0, 20: 0, 10: 0, 5: 0, 2: 0, 1: 0 },
+      fine: { 1000: 0, 500: 0, 200: 0, 100: 0, 50: 0, 20: 0, 10: 0, 5: 0, 2: 0, 1: 0 }
+    }
   };
 }
 
@@ -512,6 +515,8 @@ function sanitize(raw) {
     main: Array.isArray(raw.feeCategories?.main) && raw.feeCategories.main.length ? raw.feeCategories.main : d.feeCategories.main,
     fine: Array.isArray(raw.feeCategories?.fine) && raw.feeCategories.fine.length ? raw.feeCategories.fine : d.feeCategories.fine
   };
+  s.events = Array.isArray(raw.events) && raw.events.length ? raw.events : d.events;
+  s.reasons = Array.isArray(raw.reasons) && raw.reasons.length ? raw.reasons : d.reasons;
   s.expenseCategories = Array.isArray(raw.expenseCategories) && raw.expenseCategories.length ? raw.expenseCategories : d.expenseCategories;
   s.boards = {
     main: {
@@ -528,7 +533,7 @@ function sanitize(raw) {
   ensurePendingFeatures(s.boards.main, "main");
   ensurePendingFeatures(s.boards.fine, "fine");
   // Non-destructive migration of functions
-  const rawFns = Array.isArray(raw.functions) ? raw.functions : [];
+  const rawFns = (Array.isArray(raw.functions) ? raw.functions : []).filter(f => !/-fn-held$/.test(f.id || ""));
   s.functions = [
     ...ensureFunctionDefaults(rawFns.filter(f => f.board === "main" || !f.board), "main"),
     ...ensureFunctionDefaults(rawFns.filter(f => f.board === "fine"), "fine")
@@ -559,7 +564,12 @@ function sanitize(raw) {
   })) : [];
   s.closings = Array.isArray(raw.closings) ? raw.closings : [];
   s.audit = Array.isArray(raw.audit) ? raw.audit : [];
-  s.cashCounter = { ...d.cashCounter, ...(raw.cashCounter || {}) };
+  // Cash counter is per board (old single counter becomes Main's)
+  s.cashCounters = {
+    main: { ...d.cashCounters.main, ...(raw.cashCounters?.main || raw.cashCounter || {}) },
+    fine: { ...d.cashCounters.fine, ...(raw.cashCounters?.fine || {}) }
+  };
+  delete s.cashCounter;
   s.accounts = Array.isArray(raw.accounts) && raw.accounts.length ? raw.accounts : d.accounts;
   return s;
 }
@@ -723,6 +733,8 @@ export function mergeRemoteState(remoteRaw) {
   state.feeCategories.main = [...new Set([...remote.feeCategories.main, ...state.feeCategories.main])];
   state.feeCategories.fine = [...new Set([...remote.feeCategories.fine, ...state.feeCategories.fine])];
   state.expenseCategories = [...new Set([...remote.expenseCategories, ...state.expenseCategories])];
+  state.events = [...new Set([...(remote.events || []), ...(state.events || [])])];
+  state.reasons = [...new Set([...(remote.reasons || []), ...(state.reasons || [])])];
 
   if (state.entries.length === remote.entries.length && !localHadNewer) {
     state.boards = remote.boards;

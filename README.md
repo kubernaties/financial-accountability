@@ -55,9 +55,16 @@ Use the **⚙ Manage Functions** button in the top bar to:
 - **Record Return** on the entry accepts a full or partial amount; it restores Available on the *same* board and is not counted as income or an expense.
 - The dedicated **Pending Returns (Given Out)** card on both boards shows Given · Returned · Outstanding.
 
-## Hold (someone is holding money)
+Main and Fine collections are fully separate: separate entries, balances, cards, closings and cash counters. Nothing is combined across boards.
 
-- **Someone Holding Money** quick button (or Entry Type → Hold) records collection money that a named person holds for you.
-- It leaves the cash/mobile/bank balance but **stays in Available Balance** (it is still part of the collection) and is not an expense or income.
-- **Received Back** records a full or partial hand-back, restoring the cash/mobile/bank balance.
-- The **Money Held by Others** card and the *Who Is Holding Money* table show each holder's outstanding amount on both boards.
+## Update: "Where the money stands" + Given Out / Settle
+
+- New panel at the top of the Dashboard shows **Main and Fine side by side, never added together**:
+  Total amount I had − Expenses − Handed over − Given out (to get back) − Student/Principal change = **Left with me now**,
+  then **Still to get back**, **Left after it all comes back**, who has the money, and a per-event breakdown.
+- **Given Out / Change** entries (work advance, shopping, Principal's order, etc.) now have a **Who has it**, **Reason** and **Event** field.
+  Reasons and events come with college-ready lists (Admission, Exams, Sports, Cultural Program, Farewell, Repair…) and any new one you type is remembered.
+- **Settle** a given-out entry with two numbers: *came back* (returns to Available) and *spent on the work* (becomes an expense of the same board).
+  Anything neither returned nor spent stays as "still to get back".
+- Expenses by someone from given-out money are counted in Expenses and in the per-event totals.
+- Existing data is untouched; new fields are optional. Service-worker cache bumped to v3 so browsers load the new files.

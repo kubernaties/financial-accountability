@@ -99,8 +99,8 @@ export function openEntryModal(preset = {}, existing = null) {
             <option value="expense" ${type === "expense" ? "selected" : ""}>Expense (from collection)</option>
             <option value="principal" ${type === "principal" ? "selected" : ""}>Handover to Principal / Institution</option>
             <option value="transfer" ${type === "transfer" ? "selected" : ""}>Transfer (channel move)</option>
-            <option value="change" ${type === "change" ? "selected" : ""}>Pending Return (money given out)</option>
-            <option value="held" ${type === "held" ? "selected" : ""}>Hold — someone is holding money</option>
+            <option value="change" ${type === "change" ? "selected" : ""}>Given Out / Change (money to get back)</option>
+            ${existing?.type === "held" ? `<option value="held" selected>Hold (old entry)</option>` : ""}
             <option value="custom" ${type === "custom" ? "selected" : ""}>Custom / Tracking</option>
           </select>
         </div>
@@ -159,17 +159,29 @@ export function openEntryModal(preset = {}, existing = null) {
           <input type="text" name="voucherNo" value="${esc(existing?.voucherNo || "")}" placeholder="e.g. V-104">
         </div>
 
+        <div class="field" id="wrap-event">
+          <label>Event / Occasion (optional)</label>
+          <input list="event-list" name="event" value="${esc(existing?.event || preset.presetEvent || "")}" placeholder="e.g. Admission, Annual Sports, Exam…">
+          <datalist id="event-list">${(state.events || []).map(c => `<option value="${esc(c)}">`).join("")}</datalist>
+        </div>
+
+        <div class="field" id="wrap-reason" style="display:none">
+          <label>Reason for giving the money</label>
+          <input list="reason-list" name="reason" value="${esc(existing?.reason || "")}" placeholder="e.g. Advance for work, Principal's order">
+          <datalist id="reason-list">${(state.reasons || []).map(c => `<option value="${esc(c)}">`).join("")}</datalist>
+        </div>
+
         <div class="field" id="wrap-holder" style="display:none">
-          <label>Who is holding the money?</label>
+          <label>Who is holding the money? (someone other than you)</label>
           <input type="text" name="holder" value="${esc(existing?.holder || "")}" placeholder="Person's name (e.g. Karim Sir)">
         </div>
 
         <div class="field" id="wrap-change-target" style="display:none">
           <label>Change / Hold Type</label>
           <select name="changeTarget">
-            <option value="student" ${(existing?.changeTarget || preset.presetChangeTarget) === "student" ? "selected" : ""}>Change to Return to Student</option>
-            <option value="principal" ${(existing?.changeTarget || preset.presetChangeTarget) === "principal" ? "selected" : ""}>Change to Return to Principal</option>
-            <option value="hold" ${(existing?.changeTarget || preset.presetChangeTarget) === "hold" ? "selected" : ""}>Given to a person — they will return it</option>
+            <option value="student" ${(existing?.changeTarget || preset.presetChangeTarget) === "student" ? "selected" : ""}>Student change (money to give back to student)</option>
+            <option value="principal" ${(existing?.changeTarget || preset.presetChangeTarget) === "principal" ? "selected" : ""}>Principal change (money to give back to Principal)</option>
+            <option value="hold" ${(existing?.changeTarget || preset.presetChangeTarget) === "hold" ? "selected" : ""}>Given to a person (work / purchase / Principal's order) — returns all or some</option>
           </select>
         </div>
 
@@ -194,7 +206,11 @@ export function openEntryModal(preset = {}, existing = null) {
     document.getElementById("wrap-source-channel").style.display = t === "principal" ? "flex" : "none";
     document.getElementById("wrap-to-channel").style.display = t === "transfer" ? "flex" : "none";
     document.getElementById("wrap-change-target").style.display = t === "change" ? "flex" : "none";
-    document.getElementById("wrap-holder").style.display = t === "held" ? "flex" : "none";
+    const ctNow = document.querySelector('#entry-form select[name="changeTarget"]');
+    document.getElementById("wrap-event").style.display = t === "transfer" ? "none" : "flex";
+    document.getElementById("wrap-reason").style.display = (t === "change" || t === "held") ? "flex" : "none";
+    document.getElementById("wrap-holder").style.display =
+      (t === "held" || (t === "change" && ctNow && ctNow.value === "hold")) ? "flex" : "none";
     document.getElementById("lbl-channel").textContent =
       t === "principal" ? "Sent to Principal Via" :
       t === "held" ? "Money taken out of" :
@@ -220,6 +236,7 @@ export function openEntryModal(preset = {}, existing = null) {
     }
     syncFields();
   });
+  if (ctSel) ctSel.addEventListener("change", syncFields);
   syncFields();
 
   document.getElementById("m-cancel").onclick = closeModal;
@@ -234,13 +251,6 @@ export function openEntryModal(preset = {}, existing = null) {
     const amountNum = Number(fd.get("amount"));
     if (!Number.isFinite(amountNum) || amountNum <= 0) { showToast("Enter an amount greater than 0", "error"); return; }
     if (t === "held" && !(fd.get("holder") || "").trim()) { showToast("Enter who is holding the money", "error"); return; }
-    if (existing && (t === "change" || t === "held")) {
-      const already = changeStatus(existing).returned;
-      if (amountNum + 0.001 < already) {
-        showToast(`Cannot set amount below already returned ${fmtMoney(already)}`, "error");
-        return;
-      }
-    }
     if (t === "transfer" && fd.get("channel") === fd.get("toChannel")) {
       showToast("Transfer From and To channels must be different", "error");
       return;
@@ -252,6 +262,10 @@ export function openEntryModal(preset = {}, existing = null) {
     if (t === "expense" && cat && !state.expenseCategories.includes(cat)) {
       state.expenseCategories.push(cat);
     }
+    const evName = (fd.get("event") || "").trim();
+    const reasonName = (fd.get("reason") || "").trim();
+    if (evName && !(state.events || []).includes(evName)) (state.events ||= []).push(evName);
+    if ((t === "change" || t === "held") && reasonName && !(state.reasons || []).includes(reasonName)) (state.reasons ||= []).push(reasonName);
     if (t === "income" && sess && !state.sessions.includes(sess)) {
       state.sessions.push(sess);
     }
@@ -272,8 +286,10 @@ export function openEntryModal(preset = {}, existing = null) {
       changeTarget: t === "change" ? (fd.get("changeTarget") || "student") : (existing?.changeTarget || null),
       settled: t === "change" ? (existing?.settled || false) : false,
       returns: existing?.returns || [],
-      holder: t === "held" ? (fd.get("holder") || "").trim() : "",
+      holder: (t === "held" || (t === "change" && (fd.get("changeTarget") || "") === "hold")) ? (fd.get("holder") || "").trim() : "",
       note: (fd.get("note") || "").trim(),
+      event: t === "transfer" ? "" : evName,
+      reason: (t === "change" || t === "held") ? reasonName : "",
       functionId: fd.get("functionId") || null,
       headingId: fd.get("headingId") || null,
       owner: (fd.get("owner") || "").trim() || null,
@@ -312,7 +328,12 @@ export function openEntryModal(preset = {}, existing = null) {
   };
 }
 
-/** Record a full or partial return of a pending-return entry. Goes back to the SAME board; not income, not expense. */
+/**
+ * Settle a "given out" entry. Each settlement says how much CAME BACK and how much was SPENT on the work.
+ * - Came back  → money returns to the till (Available goes up). Not income.
+ * - Spent      → counted as a real expense of the same board (Available stays down). Not outstanding any more.
+ * Student / Principal change entries only support "came back".
+ */
 export function openReturnModal(txId) {
   const tx = state.entries.find(x => x.id === txId);
   if (!tx) return;
@@ -320,82 +341,103 @@ export function openReturnModal(txId) {
   if (st.outstanding <= 0) { showToast("Nothing outstanding on this entry"); return; }
   const isHeld = tx.type === "held";
   const isHold = isHeld || (tx.changeTarget || "hold") === "hold";
-  const who = tx.note ? ` — ${esc(tx.note)}` : "";
+  const who = tx.holder || tx.note ? ` — ${esc(tx.holder || tx.note)}` : "";
+  const out = st.outstanding;
 
   openModal(`
     <div class="section-head">
-      <h3 class="section-title">${isHeld ? "Money Received Back from " + esc(tx.holder || "holder") : "Record Return"} (${tx.board.toUpperCase()})${isHeld ? "" : who}</h3>
+      <h3 class="section-title">${isHold ? "Settle Money Given Out" : "Record Return"} (${tx.board.toUpperCase()})${who}</h3>
       <button class="btn sm" id="rt-close">✕</button>
     </div>
+    ${tx.reason || tx.event ? `<p style="font-size:0.8rem;color:var(--text-soft);margin:0 0 8px">${tx.reason ? "Reason: <strong>" + esc(tx.reason) + "</strong>" : ""}${tx.reason && tx.event ? " · " : ""}${tx.event ? "Event: <strong>" + esc(tx.event) + "</strong>" : ""}</p>` : ""}
     <div class="form-grid" style="margin-bottom:10px">
       <div class="field"><label>Given out</label><div><strong>${fmtMoney(st.amount)}</strong></div></div>
-      <div class="field"><label>Already returned</label><div><strong>${fmtMoney(st.returned)}</strong></div></div>
-      <div class="field"><label>Still outstanding</label><div><strong style="color:var(--amber)">${fmtMoney(st.outstanding)}</strong></div></div>
+      <div class="field"><label>Came back so far</label><div><strong>${fmtMoney(st.returned)}</strong></div></div>
+      ${isHold ? `<div class="field"><label>Spent on work so far</label><div><strong>${fmtMoney(st.spent)}</strong></div></div>` : ""}
+      <div class="field"><label>Still to get back</label><div><strong style="color:var(--amber)">${fmtMoney(out)}</strong></div></div>
     </div>
     <form id="rt-form">
       <div class="form-grid">
         <div class="field">
-          <label>Amount returned now (৳)</label>
-          <input type="number" step="0.01" min="0.01" max="${st.outstanding}" name="amount" required value="${st.outstanding}">
+          <label>Amount that came back now (৳)</label>
+          <input type="number" step="0.01" min="0" max="${out}" name="amount" id="rt-back" value="${out}">
         </div>
+        ${isHold ? `
+        <div class="field">
+          <label>Amount spent on the work (৳)</label>
+          <input type="number" step="0.01" min="0" max="${out}" name="spent" id="rt-spent" value="0">
+        </div>` : ""}
         <div class="field">
           <label>Date</label>
           <input type="date" name="date" required value="${todayStr()}">
         </div>
         ${isHold ? `
         <div class="field">
-          <label>Received back into</label>
+          <label>Returned money goes into</label>
           <select name="channel">
             ${["cash", "mobile", "bank"].map(c => `<option value="${c}" ${(tx.channel || "cash") === c ? "selected" : ""}>${{ cash: "Hand Cash", mobile: "Mobile Banking", bank: "Bank Account" }[c]}</option>`).join("")}
           </select>
         </div>` : ""}
         <div class="field full">
           <label>Note (optional)</label>
-          <input type="text" name="note" placeholder="e.g. returned by hand">
+          <input type="text" name="note" placeholder="e.g. returned by hand, bill attached">
         </div>
       </div>
-      ${isHeld ? `<p style="font-size:0.78rem;color:var(--text-dim);margin:8px 0 0">
-        The money goes back into your till. Available Balance does not change (held money was always part of the collection) and this is not new income or an expense.
-      </p>` : `<p style="font-size:0.78rem;color:var(--text-dim);margin:8px 0 0">
-        This reduces the outstanding pending return and adds the money back to this board's Available Balance.
-        It is <strong>not</strong> counted as new collection or as an expense.
-      </p>`}
+      <p id="rt-hint" style="font-size:0.8rem;color:var(--text-soft);margin:8px 0 0"></p>
+      <p style="font-size:0.76rem;color:var(--text-dim);margin:6px 0 0">
+        ${isHold
+          ? "Came back = money returns to this board's Available Balance (not income). Spent = counted as an expense of this board. Whatever is neither stays as 'still to get back'."
+          : "This reduces the outstanding amount and adds it back to this board's Available Balance. It is not income or an expense."}
+      </p>
       ${(tx.returns || []).length ? `
-        <h4 class="section-title" style="font-size:0.85rem;margin-top:12px">Previous returns</h4>
-        <div style="font-size:0.8rem;color:var(--text-soft)">${tx.returns.map(r => `${esc(r.date)} · ${fmtMoney(r.amount)}${r.note ? ` · ${esc(r.note)}` : ""}`).join("<br>")}</div>` : ""}
+        <h4 class="section-title" style="font-size:0.85rem;margin-top:12px">Previous settlements</h4>
+        <div style="font-size:0.8rem;color:var(--text-soft)">${tx.returns.filter(r => !r.deletedAt).map(r => `${esc(r.date)} · ${r.kind === "spent" ? "Spent" : "Came back"} ${fmtMoney(r.amount)}${r.note ? ` · ${esc(r.note)}` : ""}`).join("<br>")}</div>` : ""}
       <div style="display:flex;justify-content:flex-end;gap:8px;margin-top:12px">
         <button type="button" class="btn" id="rt-cancel">Cancel</button>
-        <button type="submit" class="btn primary">Record Return</button>
+        <button type="submit" class="btn primary">Save Settlement</button>
       </div>
     </form>
   `);
+  const backEl = document.getElementById("rt-back");
+  const spentEl = document.getElementById("rt-spent");
+  const hint = document.getElementById("rt-hint");
+  const refreshHint = () => {
+    const b = Number(backEl.value) || 0, sp = Number(spentEl?.value) || 0;
+    const left = Math.round((out - b - sp) * 100) / 100;
+    hint.innerHTML = left < -0.004
+      ? `<span style="color:var(--rose)">Too much: back + spent is ${fmtMoney(b + sp)} but only ${fmtMoney(out)} is outstanding.</span>`
+      : `After saving, still to get back: <strong>${fmtMoney(left)}</strong>`;
+  };
+  backEl.oninput = refreshHint;
+  if (spentEl) spentEl.oninput = refreshHint;
+  refreshHint();
   document.getElementById("rt-close").onclick = closeModal;
   document.getElementById("rt-cancel").onclick = closeModal;
   document.getElementById("rt-form").onsubmit = e => {
     e.preventDefault();
     const fd = new FormData(e.target);
-    const amount = Math.round(Number(fd.get("amount")) * 100) / 100;
+    const back = Math.round((Number(fd.get("amount")) || 0) * 100) / 100;
+    const spent = isHold ? Math.round((Number(fd.get("spent")) || 0) * 100) / 100 : 0;
     const fresh = changeStatus(tx);
-    if (!Number.isFinite(amount) || amount <= 0) { showToast("Enter an amount greater than 0", "error"); return; }
-    if (amount > fresh.outstanding + 0.001) { showToast(`Cannot return more than the outstanding ${fmtMoney(fresh.outstanding)}`, "error"); return; }
+    if (back < 0 || spent < 0 || back + spent <= 0) { showToast("Enter an amount that came back or was spent", "error"); return; }
+    if (back + spent > fresh.outstanding + 0.001) { showToast(`Back + spent cannot be more than the outstanding ${fmtMoney(fresh.outstanding)}`, "error"); return; }
     const before = JSON.parse(JSON.stringify(tx));
     pushVersion(tx, "return-recorded");
-    // convert legacy "settled" flag into a real return record before adding more
-    if (!Array.isArray(tx.returns)) tx.returns = [];
-    tx.returns.push({
-      id: uid("RET"),
-      amount,
-      date: fd.get("date"),
-      channel: isHold ? fd.get("channel") : (tx.channel || "cash"),
-      note: (fd.get("note") || "").trim(),
-      at: new Date().toISOString()
-    });
+    // convert a legacy "settled" flag into real records before adding more
+    if (!Array.isArray(tx.returns) || !tx.returns.length) {
+      tx.returns = fresh.list.map(r => ({ id: uid("RET"), amount: r.amount, date: tx.date, channel: r.channel || tx.channel || "cash", note: "", at: new Date().toISOString() }));
+    }
+    const note = (fd.get("note") || "").trim();
+    const common = { date: fd.get("date"), note, at: new Date().toISOString() };
+    if (back > 0) tx.returns.push({ id: uid("RET"), kind: "returned", amount: back, channel: isHold ? fd.get("channel") : (tx.channel || "cash"), ...common });
+    if (spent > 0) tx.returns.push({ id: uid("RET"), kind: "spent", amount: spent, channel: tx.channel || "cash", ...common });
     tx.settled = changeStatus(tx).outstanding <= 0.004;
     tx.updatedAt = new Date().toISOString();
-    commit(isHeld ? "Held money received back" : "Pending return received", `${tx.board.toUpperCase()} ${fmtMoney(amount)} ${isHeld ? "back from " + (tx.holder || "holder") : "returned"}${tx.note && !isHeld ? ` (${tx.note})` : ""}`, tx.board, {
+    const detail = `${tx.board.toUpperCase()} came back ${fmtMoney(back)}${spent > 0 ? ` · spent ${fmtMoney(spent)}` : ""}${tx.holder ? ` (${tx.holder})` : tx.note ? ` (${tx.note})` : ""}`;
+    commit(isHold ? "Given-out money settled" : "Pending return received", detail, tx.board, {
       entityType: "transaction", entityId: tx.id, before, after: JSON.parse(JSON.stringify(tx))
     });
-    showToast(tx.settled ? (isHeld ? "Everything received back from holder" : "Fully returned — outstanding is now ৳0") : "Partial amount received back");
+    showToast(tx.settled ? "Fully settled — nothing left to get back" : `Saved. Still to get back ${fmtMoney(changeStatus(tx).outstanding)}`);
     closeModal();
     window.dispatchEvent(new Event("fas-render"));
   };
@@ -582,10 +624,6 @@ export function openCloseAccountabilityModal() {
           <label>Carry Forward: Money on Hold / Lent Out (৳)</label>
           <input type="number" step="0.01" min="0" name="pendingHold" value="${metrics.pendingHold.toFixed(2)}">
         </div>
-        <div class="field">
-          <label>Carry Forward: Money Still Held by Others (৳)</label>
-          <input type="number" step="0.01" min="0" name="heldMoney" value="${(metrics.heldOutstanding || 0).toFixed(2)}">
-        </div>
         <div class="field full">
           <label>Settlement / Closing Note</label>
           <input type="text" name="note" placeholder="e.g. Settled with Principal Sir on desk, leftover change noted">
@@ -625,6 +663,7 @@ export function openCloseAccountabilityModal() {
         entry.updatedAt = new Date().toISOString(); // so cloud merge keeps the "closed" state
         if (entry.type === "income") closedIncome += Number(entry.amount) || 0;
         if (entry.type === "expense") closedExpenses += Number(entry.amount) || 0;
+        if (entry.type === "change" || entry.type === "held") closedExpenses += changeStatus(entry).spent;
         if (entry.type === "principal") closedPrincipal += Number(entry.amount) || 0;
       }
     }
@@ -635,7 +674,7 @@ export function openCloseAccountabilityModal() {
       changeToPrincipal: Number(fd.get("changeToPrincipal")) || 0,
       changeToStudent: Number(fd.get("changeToStudent")) || 0,
       pendingHold: Number(fd.get("pendingHold")) || 0,
-      heldMoney: Number(fd.get("heldMoney")) || 0
+      heldMoney: Number(state.boards[board].carry?.heldMoney) || 0
     };
 
     const prevCarry = JSON.parse(JSON.stringify(state.boards[board].carry || {}));

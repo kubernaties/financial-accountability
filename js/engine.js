@@ -14,25 +14,16 @@ export function changeStatus(e) {
   const amt = Number(e.amount) || 0;
   let list = Array.isArray(e.returns) ? e.returns.filter(r => !r.deletedAt) : [];
   if (!list.length && e.settled) list = [{ amount: amt, channel: e.channel || "cash" }];
-  // Cap applied returns so cash restored never exceeds amount given out
-  let remainingCap = amt;
-  const cappedList = [];
-  for (const r of list) {
-    if (remainingCap <= 0) break;
-    const raw = Math.max(0, Number(r.amount) || 0);
-    const applied = Math.min(raw, remainingCap);
-    if (applied > 0) {
-      cappedList.push({ ...r, amount: applied, originalAmount: raw });
-      remainingCap = Math.round((remainingCap - applied) * 100) / 100;
-    }
-  }
-  const returned = Math.round((amt - remainingCap) * 100) / 100;
+  // "spent" records = the person used that part for the work. It is settled, but the money does NOT come back.
+  const backRaw = list.filter(r => r.kind !== "spent").reduce((s, r) => s + (Number(r.amount) || 0), 0);
+  const spentRaw = list.filter(r => r.kind === "spent").reduce((s, r) => s + (Number(r.amount) || 0), 0);
+  const returned = Math.min(amt, backRaw);
+  const spent = Math.min(amt - returned, spentRaw);
   return {
-    amount: amt,
-    returned,
-    outstanding: Math.max(0, Math.round((amt - returned) * 100) / 100),
-    list: cappedList,
-    rawList: list
+    amount: amt, returned, spent,
+    settled: returned + spent,
+    outstanding: Math.max(0, Math.round((amt - returned - spent) * 100) / 100),
+    list
   };
 }
 
@@ -53,7 +44,7 @@ export const fmtNum = n => {
  *   custom     → Tracking or custom rules only
  *
  * Available Balance =
- *   Total Collection − Expenses − Outstanding Pending Returns − Amount Handed Over
+ *   Total Collection − Expenses − Outstanding Pending Returns − Money Held by Others − Amount Handed Over
  *
  * Returning pending money does NOT increase Total Collection.
  */
@@ -95,6 +86,18 @@ export function computeBoardMetrics(board) {
   const functionSettled = {};
   const headingTotals = {};
   const ownerTotals = {};
+  const eventBreakdown = {};
+  const evRow = name => (eventBreakdown[name || "No event"] ||= { collection: 0, expenses: 0, givenOut: 0, stillToGetBack: 0 });
+  let spentTotal = 0; // part of given-out money that the person spent on the work (counted as expense)
+  const applySpent = (e, st, ch) => {
+    if (!(st.spent > 0)) return;
+    spentTotal += st.spent;
+    expenses += st.spent;
+    if (ch === "cash") expenseCash += st.spent;
+    else if (ch === "mobile") expenseMobile += st.spent;
+    else if (ch === "bank") expenseBank += st.spent;
+    evRow(e.event).expenses += st.spent;
+  };
 
   for (const f of fns) {
     functionTotals[f.id] = 0;
@@ -123,7 +126,7 @@ export function computeBoardMetrics(board) {
     if (fnId) {
       functionOriginal[fnId] = (functionOriginal[fnId] || 0) + amt;
       functionTotals[fnId] = (functionTotals[fnId] || 0) + amt;
-      if (e.type === "change" || e.type === "held") functionSettled[fnId] = (functionSettled[fnId] || 0) + changeStatus(e).returned;
+      if (e.type === "change" || e.type === "held") { const st0 = changeStatus(e); functionSettled[fnId] = (functionSettled[fnId] || 0) + st0.returned + st0.spent; }
       else if (e.settled) functionSettled[fnId] = (functionSettled[fnId] || 0) + amt;
     }
     if (e.headingId) headingTotals[e.headingId] = (headingTotals[e.headingId] || 0) + amt;
@@ -139,8 +142,10 @@ export function computeBoardMetrics(board) {
       sessionBreakdown[sess] = (sessionBreakdown[sess] || 0) + amt;
       const cat = e.category || "General";
       categoryBreakdown[cat] = (categoryBreakdown[cat] || 0) + amt;
+      evRow(e.event).collection += amt;
     } else if (e.type === "expense") {
       expenses += amt;
+      evRow(e.event).expenses += amt;
       totalVouchers += 1;
       if (e.date === today) todayVouchers += 1;
       if (ch === "cash") { expenseCash += amt; cashInHand -= amt; }
@@ -166,9 +171,14 @@ export function computeBoardMetrics(board) {
       else if (target === "principal") pendingPrincipal += st.outstanding;
       else if (target === "hold") {
         pendingHold += st.outstanding;
-        // Money leaves till when given; returns restore only up to original amount (capped in changeStatus)
+        if (st.outstanding > 0) {
+          const who = (e.holder || e.note || "Unnamed").trim() || "Unnamed";
+          holders[who] = (holders[who] || 0) + st.outstanding;
+        }
         applyChannel(ch, st.amount, -1);
-        for (const r of st.list) applyChannel(r.channel || ch, Number(r.amount) || 0, 1);
+        for (const r of st.list) if (r.kind !== "spent") applyChannel(r.channel || ch, Number(r.amount) || 0, 1);
+        applySpent(e, st, ch);
+        const ev = evRow(e.event); ev.givenOut += st.amount; ev.stillToGetBack += st.outstanding;
       }
     } else if (e.type === "held") {
       // Someone is holding collection money. Still part of the collection (Available unchanged),
@@ -181,9 +191,10 @@ export function computeBoardMetrics(board) {
         const who = (e.holder || e.note || "Unnamed").trim() || "Unnamed";
         holders[who] = (holders[who] || 0) + st.outstanding;
       }
-      // Till out when held; each return restores cash only up to original (capped)
       applyChannel(ch, st.amount, -1);
-      for (const r of st.list) applyChannel(r.channel || ch, Number(r.amount) || 0, 1);
+      for (const r of st.list) if (r.kind !== "spent") applyChannel(r.channel || ch, Number(r.amount) || 0, 1);
+      applySpent(e, st, ch);
+      const ev = evRow(e.event); ev.givenOut += st.amount; ev.stillToGetBack += st.outstanding;
     } else if (e.type === "custom") {
       const affects = fn?.affectsBalance || "tracking";
       if (affects === "personal") applyChannel(ch, amt, 1);
@@ -210,7 +221,12 @@ export function computeBoardMetrics(board) {
   const pendingReturnsTotal = pendingStudent + pendingPrincipal + pendingHold;
   const totalLiquid = cashInHand + mobileBalance + bankBalance;
   const heldOutstanding = heldEntriesOutstanding + carryHeld;
-  const availableBalance = collection - expenses - pendingReturnsTotal - handedOverTotal;
+  const availableBalance = collection - expenses - pendingReturnsTotal - heldOutstanding - handedOverTotal;
+  // Money that left the till but belongs to this collection and must come BACK (held by / lent to others)
+  const stillToGetBack = pendingHold + heldOutstanding;
+  // Other people's money (student / principal change) that I am holding and must give back
+  const holdingForOthers = pendingStudent + pendingPrincipal;
+  const leftWithMe = availableBalance;
 
   const iOweSir = Number(carry.iOweSir) || 0;
   const sirOwesMe = Number(carry.sirOwesMe) || 0;
@@ -226,7 +242,7 @@ export function computeBoardMetrics(board) {
     pendingStudent, pendingPrincipal, pendingHold, pendingReturnsTotal,
     pendingGivenTotal, pendingReturnedTotal, pendingOutstanding: pendingReturnsTotal,
     heldGivenTotal, heldReleasedTotal, heldOutstanding, heldEntriesOutstanding, carryPendingHold, holders,
-    availableBalance, cashInHand, mobileBalance, bankBalance, totalLiquid,
+    availableBalance, leftWithMe, stillToGetBack, holdingForOthers, cashInHand, mobileBalance, bankBalance, totalLiquid,
     income: collection, incomeCash: collectionCash, incomeMobile: collectionMobile, incomeBank: collectionBank,
     givenPrincipalTotal: handedOverTotal, givenPrincipalCash: handedOverCash,
     givenPrincipalMobile: handedOverMobile, givenPrincipalBank: handedOverBank,
@@ -235,7 +251,7 @@ export function computeBoardMetrics(board) {
     remainingBalance: availableBalance,
     todayVouchers, totalVouchers, txCount: openEntries.length,
     sessionBreakdown, categoryBreakdown, functionTotals, functionOriginal, functionSettled,
-    headingTotals, ownerTotals
+    headingTotals, ownerTotals, eventBreakdown, spentTotal
   };
 }
 
@@ -267,15 +283,15 @@ export function computeFunctionDashboard(functionId, board) {
   for (const e of entries) {
     const amt = Number(e.amount) || 0;
     originalTotal += amt;
-    if (e.type === "change" || e.type === "held") settledOrPaid += changeStatus(e).returned;
+    if (e.type === "change" || e.type === "held") { const st0 = changeStatus(e); settledOrPaid += st0.returned + st0.spent; }
     else if (e.settled) settledOrPaid += amt;
   }
   let labels = { total: "Original Total", settled: "Settled / Paid", remaining: "Remaining" };
   let remaining = originalTotal - settledOrPaid;
   if (fn.entryType === "income") {
-    labels = { total: "Total Collection", settled: "Expenses + Pending + Handed Over", remaining: "Available Balance" };
+    labels = { total: "Total Collection", settled: "Expenses + Pending + Held + Handed Over", remaining: "Available Balance" };
     remaining = metrics.availableBalance;
-    settledOrPaid = metrics.expenses + metrics.pendingReturnsTotal + metrics.handedOverTotal;
+    settledOrPaid = metrics.expenses + metrics.pendingReturnsTotal + metrics.heldOutstanding + metrics.handedOverTotal;
   } else if (fn.entryType === "expense") {
     labels = { total: "Total Expenses", settled: "—", remaining: "Recorded total" };
     remaining = originalTotal; settledOrPaid = 0;
@@ -305,7 +321,7 @@ export function computeReconciliation(board) {
   // Real cross-check: physical channel balances (built entry-by-entry) must equal
   // what the collection arithmetic says should be physically on hand.
   // Pending student/principal returns are still physically held, so they are added back.
-  const expectedLiquid = m.availableBalance + m.pendingStudent + m.pendingPrincipal + m.carryPendingHold - m.heldEntriesOutstanding;
+  const expectedLiquid = m.availableBalance + m.pendingStudent + m.pendingPrincipal + m.carryPendingHold + (m.heldOutstanding - m.heldEntriesOutstanding);
   const gap = Math.round((m.totalLiquid - expectedLiquid) * 100) / 100;
   const physicalVsAvailable = Math.round((m.totalLiquid - m.availableBalance) * 100) / 100;
   let status = "ok";
@@ -347,6 +363,10 @@ export const FORMULA_VARIABLES = [
   { key: "heldOutstanding", label: "Money Held by Others (still outstanding)" },
   { key: "heldGivenTotal", label: "Total Given to Holders (this cycle)" },
   { key: "heldReleasedTotal", label: "Received Back from Holders (this cycle)" },
+  { key: "stillToGetBack", label: "Still to Get Back (held by / lent to others)" },
+  { key: "holdingForOthers", label: "Others' Money I Am Holding (student / principal change)" },
+  { key: "leftWithMe", label: "Left With Me (alias of Available)" },
+  { key: "spentTotal", label: "Spent by People From Money Given Out (counted in expenses)" },
   { key: "handedOverTotal", label: "Amount Handed Over" },
   { key: "givenPrincipalTotal", label: "Amount Handed Over (alias)" },
   { key: "stillToGivePrincipal", label: "Still to Hand Over (net)" },

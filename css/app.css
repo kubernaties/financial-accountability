@@ -488,3 +488,19 @@ input:focus, select:focus, textarea:focus { outline: none; border-color: var(--a
   font-size: 1.05rem;
   color: var(--text);
 }
+
+
+/* ---- Where the money stands (Main | Fine) ---- */
+.summary-box { margin-bottom: 14px; }
+.sum-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; }
+@media (max-width: 760px) { .sum-grid { grid-template-columns: 1fr; } }
+.sum-col { background: var(--surface-soft); border: 1px solid var(--border); border-radius: 14px; padding: 14px; }
+.sum-title { font-weight: 700; margin-bottom: 8px; }
+.sum-row { display: flex; justify-content: space-between; gap: 10px; padding: 5px 0; font-size: 0.88rem; border-bottom: 1px dashed var(--border); }
+.sum-row.total strong { color: var(--green); }
+.sum-row.result { font-size: 1rem; border-bottom: 2px solid var(--border); }
+.sum-row.result strong { color: var(--accent); }
+.sum-row.back strong { color: var(--amber); }
+.sum-sep { height: 8px; }
+.sum-sub { margin-top: 10px; font-size: 0.74rem; text-transform: uppercase; letter-spacing: .04em; color: var(--text-dim); }
+.sum-mini { display: flex; justify-content: space-between; gap: 10px; font-size: 0.82rem; padding: 3px 0; color: var(--text-soft); }

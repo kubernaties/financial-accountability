@@ -1,5 +1,5 @@
 import { state, commit, defaultCards, replaceAllState, softDeleteEntity, logAudit, saveLocal, escapeHtml as esc, pushVersion } from "./store.js";
-import { changeStatus, computeBoardMetrics, computeReconciliation, computeCombinedOverview, evaluateFormula, interpolateSubtitle, fmtMoney } from "./engine.js";
+import { changeStatus, computeBoardMetrics, computeReconciliation, evaluateFormula, interpolateSubtitle, fmtMoney } from "./engine.js";
 import {
   openEntryModal,
   openFormulaCardModal,
@@ -14,6 +14,7 @@ import {
 } from "./ui-modals.js";
 import * as Sync from "./services/github-sync.js";
 
+const cc = () => state.cashCounters[state.activeBoard];
 let currentView = "dashboard"; // "dashboard" | "history" | "closings" | "counter" | "settings"
 let editLayoutMode = false;
 let dragCardId = null;
@@ -77,7 +78,6 @@ function renderDashboardView(board, metrics) {
   const boardCfg = state.boards[board];
   const openEntries = state.entries.filter(e => e.board === board && !e.closedId && !e.deletedAt).slice(0, 12);
   const recon = computeReconciliation(board);
-  const combined = computeCombinedOverview();
 
   const visibleCards = boardCfg.cards.filter(c => {
     if (editLayoutMode) return true;
@@ -102,6 +102,8 @@ function renderDashboardView(board, metrics) {
     </div>
 
     
+    ${renderSummaryPanel()}
+
     <div class="recon-bar" data-status="${recon.status}">
       <div class="recon-status">
         ${recon.status === "ok"
@@ -120,13 +122,6 @@ function renderDashboardView(board, metrics) {
       </div>
     </div>
 
-
-    <div class="combined-overview">
-      <div class="co-item"><span>Main Available</span><strong>${fmtMoney(combined.main.availableBalance)}</strong></div>
-      <div class="co-item"><span>Fine Available</span><strong>${fmtMoney(combined.fine.availableBalance)}</strong></div>
-      <div class="co-item"><span>Combined Collection</span><strong>${fmtMoney(combined.totalCollection)}</strong></div>
-      <div class="co-item"><span>Combined Available</span><strong>${fmtMoney(combined.totalAvailable)}</strong></div>
-    </div>
 
     <div class="kpi-grid" id="kpi-grid">
       ${visibleCards.map((card, idx) => {
@@ -178,26 +173,6 @@ function renderDashboardView(board, metrics) {
       }).join("")}
     </div>
 
-    ${(() => {
-      const held = state.entries.filter(e => e.board === board && e.type === "held" && !e.closedId && !e.deletedAt && changeStatus(e).outstanding > 0);
-      if (!held.length && !(metrics.heldOutstanding > 0)) return "";
-      return `<div class="section-box">
-        <div class="section-head">
-          <h3 class="section-title">Who Is Holding Money (${board.toUpperCase()})</h3>
-          <span style="font-size:0.8rem;color:var(--text-dim)">Total with others: <strong>${fmtMoney(metrics.heldOutstanding)}</strong></span>
-        </div>
-        ${held.length ? `<div class="table-wrap"><table>
-          <thead><tr><th>Holder</th><th>Date</th><th>Held</th><th>Still with them</th><th></th></tr></thead>
-          <tbody>${held.map(e => { const st = changeStatus(e); return `<tr>
-            <td><strong>${esc(e.holder || "Unnamed")}</strong>${e.note ? `<div style="font-size:0.75rem;color:var(--text-dim)">${esc(e.note)}</div>` : ""}</td>
-            <td>${esc(e.date)}</td><td>${fmtMoney(st.amount)}</td>
-            <td><strong style="color:var(--amber)">${fmtMoney(st.outstanding)}</strong></td>
-            <td><button class="btn xs emerald" data-settle="${e.id}">Received Back</button></td></tr>`; }).join("")}</tbody>
-        </table></div>` : ""}
-        ${metrics.heldOutstanding > metrics.heldEntriesOutstanding ? `<p style="font-size:0.78rem;color:var(--text-dim);margin:6px 0 0">Includes ${fmtMoney(metrics.heldOutstanding - metrics.heldEntriesOutstanding)} carried forward from the previous cycle.</p>` : ""}
-      </div>`;
-    })()}
-
     <div class="section-box">
       <div class="section-head">
         <h3 class="section-title">Open Cycle Activity (${board.toUpperCase()})</h3>
@@ -206,6 +181,48 @@ function renderDashboardView(board, metrics) {
       ${renderEntriesTable(openEntries)}
     </div>
   `;
+}
+
+/** One column per board. Main and Fine are never added together. */
+function summaryColumn(board) {
+  const m = computeBoardMetrics(board);
+  const title = board === "fine" ? "Fine Collection" : "Main Collection";
+  const row = (label, val, cls = "") => `<div class="sum-row ${cls}"><span>${label}</span><strong>${fmtMoney(val)}</strong></div>`;
+  const holders = Object.entries(m.holders || {}).sort((a, b) => b[1] - a[1]);
+  const carryOut = Math.max(0, m.stillToGetBack - holders.reduce((t, [, v]) => t + v, 0));
+  const events = Object.entries(m.eventBreakdown || {}).filter(([, v]) => v.collection || v.expenses || v.givenOut)
+    .sort((a, b) => (b[1].expenses + b[1].givenOut) - (a[1].expenses + a[1].givenOut)).slice(0, 8);
+  const afterReturn = m.availableBalance + m.stillToGetBack;
+  return `
+    <div class="sum-col" data-board="${board}">
+      <div class="sum-title">${title}</div>
+      ${row("Total amount I had", m.collection, "total")}
+      ${row("− Expenses (incl. spent by others)", m.expenses)}
+      ${row("− Handed over to Principal", m.handedOverTotal)}
+      ${row("− Given out (someone has it, to get back)", m.stillToGetBack)}
+      ${row("− Student / Principal change to give back", m.holdingForOthers)}
+      ${row("= Left with me now", m.availableBalance, "result")}
+      <div class="sum-sep"></div>
+      ${row("Still to get back", m.stillToGetBack, "back")}
+      ${row("Left with me after it all comes back", afterReturn, "after")}
+      ${holders.length || carryOut > 0.004 ? `
+        <div class="sum-sub">Who has the money</div>
+        ${holders.map(([n, v]) => `<div class="sum-mini"><span>${esc(n)}</span><span>${fmtMoney(v)}</span></div>`).join("")}
+        ${carryOut > 0.004 ? `<div class="sum-mini"><span>From earlier cycle</span><span>${fmtMoney(carryOut)}</span></div>` : ""}` : ""}
+      ${events.length ? `
+        <div class="sum-sub">By event</div>
+        ${events.map(([n, v]) => `<div class="sum-mini"><span>${esc(n)}</span><span>In ${fmtMoney(v.collection)} · Out ${fmtMoney(v.expenses)}${v.stillToGetBack > 0 ? ` · To get back ${fmtMoney(v.stillToGetBack)}` : ""}</span></div>`).join("")}` : ""}
+    </div>`;
+}
+
+function renderSummaryPanel() {
+  return `
+    <div class="section-box summary-box">
+      <div class="section-head">
+        <h3 class="section-title">Where the money stands — Main and Fine kept separate</h3>
+      </div>
+      <div class="sum-grid">${summaryColumn("main")}${summaryColumn("fine")}</div>
+    </div>`;
 }
 
 function renderEntriesTable(entries) {
@@ -232,18 +249,19 @@ function renderEntriesTable(entries) {
               <td>${e.date}</td>
               <td><span class="pill ${e.type}">${e.type.toUpperCase()}</span> ${e.closedId ? `<span class="pill">CLOSED</span>` : ""} ${e.deletedAt ? `<span class="pill">DELETED</span>` : ""}</td>
               <td>
-                <strong>${esc(e.category || (e.type === "principal" ? "Given to Principal" : e.type === "transfer" ? `${e.fromChannel} → ${e.toChannel}` : e.type === "held" ? `Held by ${e.holder || "someone"}` : e.type === "change" ? ({ student: "Return to Student", principal: "Return to Principal", hold: "Lent / On Hold" }[e.changeTarget] || e.changeTarget) : "Custom / Tracking"))}</strong>
+                <strong>${esc(e.category || (e.type === "principal" ? "Given to Principal" : e.type === "transfer" ? `${e.fromChannel} → ${e.toChannel}` : e.type === "held" ? `Held by ${e.holder || "someone"}` : e.type === "change" ? ({ student: "Return to Student", principal: "Return to Principal", hold: e.holder ? `Held by ${e.holder}` : "Lent / On Hold" }[e.changeTarget] || e.changeTarget) : "Custom / Tracking"))}</strong>
                 ${e.session ? `<div style="font-size:0.75rem;color:var(--text-dim)">Session: ${esc(e.session)}</div>` : ""}
               </td>
               <td>${esc(e.type === "transfer" ? "" : e.channel)}${e.type === "principal" && e.sourceChannel && e.sourceChannel !== e.channel ? ` (from ${esc(e.sourceChannel)})` : ""}</td>
               <td>
                 ${e.voucherNo ? `<span class="pill">#${esc(e.voucherNo)}</span> ` : ""}
                 ${esc(e.note) || "—"}
-                ${(e.type === "change" || e.type === "held") ? (() => { const st = changeStatus(e); const h = e.type === "held"; return `<div style="font-size:0.74rem;color:var(--text-dim);margin-top:3px">${h ? "Held" : "Given"} ${fmtMoney(st.amount)} · ${h ? "Received back" : "Returned"} ${fmtMoney(st.returned)} · <strong style="color:${st.outstanding > 0 ? "var(--amber)" : "var(--green)"}">${h ? "Still with holder" : "Outstanding"} ${fmtMoney(st.outstanding)}</strong></div>`; })() : ""}
+                ${(e.type === "change" || e.type === "held") ? (() => { const st = changeStatus(e); const isOut = e.type === "held" || e.changeTarget === "hold"; return `<div style="font-size:0.74rem;color:var(--text-dim);margin-top:3px">${isOut ? "Given out" : "Change"} ${fmtMoney(st.amount)} · Came back ${fmtMoney(st.returned)}${st.spent > 0 ? ` · Spent ${fmtMoney(st.spent)}` : ""} · <strong style="color:${st.outstanding > 0 ? "var(--amber)" : "var(--green)"}">Still to get back ${fmtMoney(st.outstanding)}</strong></div>${e.reason ? `<div style="font-size:0.74rem;color:var(--text-dim)">Reason: ${esc(e.reason)}</div>` : ""}`; })() : ""}
+                ${e.event ? `<div style="font-size:0.74rem;color:var(--text-dim)">Event: ${esc(e.event)}</div>` : ""}
               </td>
               <td><strong>${fmtMoney(e.amount)}</strong></td>
               <td style="white-space:nowrap">
-                ${(e.type === "change" || e.type === "held") && !e.deletedAt && changeStatus(e).outstanding > 0 ? `<button class="btn xs emerald" data-settle="${e.id}">${e.type === "held" ? "Received Back" : "Record Return"}</button>` : ""}
+                ${(e.type === "change" || e.type === "held") && !e.deletedAt && changeStatus(e).outstanding > 0 ? `<button class="btn xs emerald" data-settle="${e.id}">${e.type === "held" || e.changeTarget === "hold" ? "Settle" : "Record Return"}</button>` : ""}
                 <button class="btn xs" data-tx-hist="${e.id}">Hist</button>
                 <button class="btn xs" data-edit-tx="${e.id}">Edit</button>
                 ${!e.deletedAt ? `<button class="btn xs danger" data-del-tx="${e.id}">Del</button>` : `<button class="btn xs emerald" data-undel-tx="${e.id}">Restore</button>`}
@@ -344,21 +362,21 @@ function renderClosingsView(board) {
 
 function renderCashCounterView(metrics) {
   const denoms = [1000, 500, 200, 100, 50, 20, 10, 5, 2, 1];
-  const physicalTotal = denoms.reduce((sum, d) => sum + d * (Number(state.cashCounter[d]) || 0), 0);
+  const physicalTotal = denoms.reduce((sum, d) => sum + d * (Number(cc()[d]) || 0), 0);
   const diff = physicalTotal - metrics.cashInHand;
 
   return `
     <div class="section-box">
       <div class="section-head">
-        <h3 class="section-title">Physical Cash Denomination Counter</h3>
+        <h3 class="section-title">Physical Cash Counter — ${state.activeBoard.toUpperCase()} Collection only</h3>
         <button class="btn sm" id="btn-reset-counter">Reset Notes</button>
       </div>
       <div class="form-grid">
         ${denoms.map(d => `
           <div class="field" style="flex-direction:row;align-items:center;justify-content:space-between;background:var(--bg);padding:8px 12px;border-radius:10px;border:1px solid var(--border)">
             <strong>৳${d} Note</strong>
-            <input type="number" min="0" data-denom="${d}" value="${state.cashCounter[d] || 0}" style="width:90px;text-align:right">
-            <span data-denom-amt="${d}" style="min-width:95px;text-align:right;color:var(--accent)">${fmtMoney(d * (state.cashCounter[d] || 0))}</span>
+            <input type="number" min="0" data-denom="${d}" value="${cc()[d] || 0}" style="width:90px;text-align:right">
+            <span data-denom-amt="${d}" style="min-width:95px;text-align:right;color:var(--accent)">${fmtMoney(d * (cc()[d] || 0))}</span>
           </div>
         `).join("")}
       </div>
@@ -652,13 +670,13 @@ function bindGlobalEvents(board) {
   document.querySelectorAll("[data-denom]").forEach(inp => {
     inp.oninput = () => {
       const d = inp.dataset.denom;
-      state.cashCounter[d] = Math.max(0, Math.floor(Number(inp.value) || 0));
+      cc()[d] = Math.max(0, Math.floor(Number(inp.value) || 0));
       saveLocal();
       // update only the numbers — a full re-render would drop keyboard focus
-      const denoms = Object.keys(state.cashCounter).map(Number);
-      const physical = denoms.reduce((s, k) => s + k * (Number(state.cashCounter[k]) || 0), 0);
+      const denoms = Object.keys(cc()).map(Number);
+      const physical = denoms.reduce((s, k) => s + k * (Number(cc()[k]) || 0), 0);
       const amt = document.querySelector(`[data-denom-amt="${d}"]`);
-      if (amt) amt.textContent = fmtMoney(Number(d) * state.cashCounter[d]);
+      if (amt) amt.textContent = fmtMoney(Number(d) * cc()[d]);
       const cash = computeBoardMetrics(state.activeBoard).cashInHand;
       const diff = physical - cash;
       const pEl = document.getElementById("cc-physical");
@@ -670,7 +688,7 @@ function bindGlobalEvents(board) {
   });
   if (document.getElementById("btn-reset-counter")) {
     document.getElementById("btn-reset-counter").onclick = () => {
-      Object.keys(state.cashCounter).forEach(k => { state.cashCounter[k] = 0; });
+      Object.keys(cc()).forEach(k => { cc()[k] = 0; });
       commit();
       renderApp();
     };

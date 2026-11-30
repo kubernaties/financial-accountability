@@ -1,6 +1,16 @@
-import { state, commit, defaultCards, replaceAllState } from "./store.js";
+import { state, commit, defaultCards, replaceAllState, softDeleteEntity, logAudit, saveLocal } from "./store.js";
 import { computeBoardMetrics, evaluateFormula, interpolateSubtitle, fmtMoney } from "./engine.js";
-import { openEntryModal, openFormulaCardModal, openCloseAccountabilityModal, openGitHubSyncModal, showToast } from "./ui-modals.js";
+import {
+  openEntryModal,
+  openFormulaCardModal,
+  openCloseAccountabilityModal,
+  openGitHubSyncModal,
+  showToast,
+  openManageFunctionsModal,
+  openFullHistoryModal,
+  openFunctionDetailsModal,
+  openTransactionHistoryModal
+} from "./ui-modals.js";
 import * as Sync from "./services/github-sync.js";
 
 let currentView = "dashboard"; // "dashboard" | "history" | "closings" | "counter" | "settings"
@@ -27,6 +37,8 @@ export function renderApp() {
         </div>
 
         <div class="toolbar">
+          <button class="btn sm violet" id="btn-manage-functions">⚙ Manage Functions</button>
+          <button class="btn sm" id="btn-full-history">📜 History</button>
           <button class="btn sm" id="btn-gh-sync">☁ ${syncInfo.label}</button>
           <button class="btn sm emerald" id="btn-close-acc">✓ Accountability Done</button>
         </div>
@@ -62,7 +74,7 @@ export function renderApp() {
 
 function renderDashboardView(board, metrics) {
   const boardCfg = state.boards[board];
-  const openEntries = state.entries.filter(e => e.board === board && !e.closedId).slice(0, 12);
+  const openEntries = state.entries.filter(e => e.board === board && !e.closedId && !e.deletedAt).slice(0, 12);
 
   const visibleCards = boardCfg.cards.filter(c => {
     if (editLayoutMode) return true;
@@ -104,7 +116,9 @@ function renderDashboardView(board, metrics) {
                draggable="${editLayoutMode}">
             <div>
               <div class="kpi-head">
-                <span class="kpi-title"><span class="accent-dot"></span>${card.title}</span>
+                <span class="kpi-title" ${card.functionId ? `data-fn-details="${card.functionId}" style="cursor:pointer" title="Open details"` : ""}>
+                  <span class="accent-dot"></span>${card.title}
+                </span>
                 ${editLayoutMode ? `<span class="pill" data-size-badge="${card.id}">${cols}w × ${rows}h</span>` : ""}
               </div>
               <div class="kpi-val">${displayVal}</div>
@@ -164,9 +178,9 @@ function renderEntriesTable(entries) {
         </thead>
         <tbody>
           ${entries.map(e => `
-            <tr>
+            <tr style="${e.deletedAt ? "opacity:0.55" : ""}">
               <td>${e.date}</td>
-              <td><span class="pill ${e.type}">${e.type.toUpperCase()}</span> ${e.closedId ? `<span class="pill">CLOSED</span>` : ""}</td>
+              <td><span class="pill ${e.type}">${e.type.toUpperCase()}</span> ${e.closedId ? `<span class="pill">CLOSED</span>` : ""} ${e.deletedAt ? `<span class="pill">DELETED</span>` : ""}</td>
               <td>
                 <strong>${e.category || (e.type === "principal" ? "Given to Principal" : e.type === "transfer" ? `${e.fromChannel} → ${e.toChannel}` : e.changeTarget)}</strong>
                 ${e.session ? `<div style="font-size:0.75rem;color:var(--text-dim)">Session: ${e.session}</div>` : ""}
@@ -179,9 +193,10 @@ function renderEntriesTable(entries) {
               </td>
               <td><strong>${fmtMoney(e.amount)}</strong></td>
               <td style="white-space:nowrap">
-                ${e.type === "change" && !e.settled ? `<button class="btn xs emerald" data-settle="${e.id}">Mark Returned</button>` : ""}
+                ${e.type === "change" && !e.settled && !e.deletedAt ? `<button class="btn xs emerald" data-settle="${e.id}">Mark Returned</button>` : ""}
+                <button class="btn xs" data-tx-hist="${e.id}">Hist</button>
                 <button class="btn xs" data-edit-tx="${e.id}">Edit</button>
-                <button class="btn xs danger" data-del-tx="${e.id}">Del</button>
+                ${!e.deletedAt ? `<button class="btn xs danger" data-del-tx="${e.id}">Del</button>` : ""}
               </td>
             </tr>
           `).join("")}
@@ -197,25 +212,30 @@ function renderHistoryView(board) {
     <div class="section-box">
       <div class="section-head">
         <h3 class="section-title">Complete ${board.toUpperCase()} Ledger (${allBoardEntries.length} records)</h3>
-        <button class="btn sm sky" id="btn-export-csv">Export CSV</button>
+        <div style="display:flex;gap:6px;flex-wrap:wrap">
+          <button class="btn sm violet" id="btn-open-full-hist">Search All History</button>
+          <button class="btn sm sky" id="btn-export-csv">Export CSV</button>
+        </div>
       </div>
       ${renderEntriesTable(allBoardEntries)}
     </div>
 
     <div class="section-box">
       <div class="section-head">
-        <h3 class="section-title">Audit Log</h3>
+        <h3 class="section-title">Audit Log (permanent — includes renames, deletes, restores, config)</h3>
+        <button class="btn sm" id="btn-open-full-hist-2">Open Full History</button>
       </div>
       <div class="table-wrap">
         <table>
-          <thead><tr><th>Time</th><th>Board</th><th>Action</th><th>Detail</th></tr></thead>
+          <thead><tr><th>Time</th><th>Board</th><th>Action</th><th>Detail</th><th>Entity</th></tr></thead>
           <tbody>
-            ${state.audit.slice(0, 60).map(a => `
+            ${state.audit.slice(0, 80).map(a => `
               <tr>
                 <td style="font-size:0.78rem;color:var(--text-dim)">${new Date(a.at).toLocaleString()}</td>
                 <td><span class="pill">${(a.board || "").toUpperCase()}</span></td>
                 <td><strong>${a.action}</strong></td>
-                <td>${a.detail}</td>
+                <td>${a.detail || ""}</td>
+                <td>${a.entityType || "—"}</td>
               </tr>
             `).join("")}
           </tbody>
@@ -323,11 +343,15 @@ function renderSettingsView(board) {
       </div>
 
       <div class="section-box full" style="grid-column:1/-1">
-        <h3 class="section-title">JSON Backup, Restore & Layout Reset</h3>
+        <h3 class="section-title">Backup & Restore</h3>
+        <p style="font-size:0.82rem;color:var(--text-soft);margin:6px 0 10px">
+          Download a complete backup (all data, custom functions, headings, links, history). Restoring validates the file, asks for confirmation, and automatically downloads a fresh backup of the current database first. Nothing is permanently erased.
+        </p>
         <div style="display:flex;flex-wrap:wrap;gap:8px;margin-top:10px">
           <button class="btn sky" id="btn-dl-json">Download Full JSON Backup</button>
           <label class="btn" style="cursor:pointer">Restore JSON Backup <input type="file" id="inp-restore-json" accept=".json" style="display:none"></label>
           <button class="btn" id="btn-reset-cards">Reset ${board.toUpperCase()} Cards to Clean Default</button>
+          <button class="btn violet" id="btn-manage-fn-settings">Manage Functions & Headings</button>
         </div>
       </div>
     </div>
@@ -352,6 +376,21 @@ function bindGlobalEvents(board) {
 
   document.getElementById("btn-gh-sync").onclick = openGitHubSyncModal;
   document.getElementById("btn-close-acc").onclick = openCloseAccountabilityModal;
+  if (document.getElementById("btn-manage-functions")) {
+    document.getElementById("btn-manage-functions").onclick = openManageFunctionsModal;
+  }
+  if (document.getElementById("btn-manage-fn-settings")) {
+    document.getElementById("btn-manage-fn-settings").onclick = openManageFunctionsModal;
+  }
+  if (document.getElementById("btn-full-history")) {
+    document.getElementById("btn-full-history").onclick = () => openFullHistoryModal();
+  }
+  if (document.getElementById("btn-open-full-hist")) {
+    document.getElementById("btn-open-full-hist").onclick = () => openFullHistoryModal();
+  }
+  if (document.getElementById("btn-open-full-hist-2")) {
+    document.getElementById("btn-open-full-hist-2").onclick = () => openFullHistoryModal();
+  }
   if (document.getElementById("btn-close-acc-2")) {
     document.getElementById("btn-close-acc-2").onclick = openCloseAccountabilityModal;
   }
@@ -519,10 +558,21 @@ function bindGlobalEvents(board) {
     btn.onclick = () => {
       const tx = state.entries.find(x => x.id === btn.dataset.delTx);
       if (!tx) return;
-      state.entries = state.entries.filter(x => x.id !== tx.id);
-      commit("Deleted entry", `${tx.type} ৳${tx.amount}`, board);
-      showToast("Entry deleted");
+      if (!confirm("Soft-delete this entry? It remains in permanent history and can be restored.")) return;
+      softDeleteEntity(state.entries, tx.id, "transaction", board);
+      showToast("Entry soft-deleted (history kept)");
       renderApp();
+    };
+  });
+
+  document.querySelectorAll("[data-tx-hist]").forEach(btn => {
+    btn.onclick = () => openTransactionHistoryModal(btn.dataset.txHist);
+  });
+
+  document.querySelectorAll("[data-fn-details]").forEach(btn => {
+    btn.onclick = e => {
+      e.stopPropagation();
+      openFunctionDetailsModal(btn.dataset.fnDetails);
     };
   });
 
@@ -587,6 +637,9 @@ function bindGlobalEvents(board) {
       a.href = URL.createObjectURL(blob);
       a.download = `financial-accountability-backup-${new Date().toISOString().slice(0, 10)}.json`;
       a.click();
+      logAudit("Downloaded full backup", `entries=${state.entries.length}`, board);
+      saveLocal();
+      showToast("Full backup downloaded");
     };
   }
   if (document.getElementById("inp-restore-json")) {
@@ -594,9 +647,27 @@ function bindGlobalEvents(board) {
       const file = e.target.files?.[0];
       if (!file) return;
       try {
-        const parsed = JSON.parse(await file.text());
+        const text = await file.text();
+        const parsed = JSON.parse(text);
+        // Basic validation
+        if (!parsed || typeof parsed !== "object" || !Array.isArray(parsed.entries)) {
+          showToast("Invalid backup file: missing entries array", "error");
+          return;
+        }
+        if (!confirm("Restore this backup?\n\nA fresh backup of the CURRENT database will be downloaded first. History and custom settings in the backup will replace the current state after confirmation.")) {
+          e.target.value = "";
+          return;
+        }
+        // Auto pre-restore backup of current state
+        const preBlob = new Blob([JSON.stringify(state, null, 2)], { type: "application/json" });
+        const preA = document.createElement("a");
+        preA.href = URL.createObjectURL(preBlob);
+        preA.download = `pre-restore-backup-${new Date().toISOString().slice(0, 19).replace(/[:T]/g, "-")}.json`;
+        preA.click();
+        logAudit("Pre-restore backup created", file.name, board);
         replaceAllState(parsed);
-        showToast("Backup restored successfully");
+        logAudit("Restored from backup", file.name, board);
+        showToast("Backup restored successfully (pre-restore copy downloaded)");
         renderApp();
       } catch {
         showToast("Invalid JSON backup file", "error");

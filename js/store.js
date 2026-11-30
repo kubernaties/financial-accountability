@@ -1,11 +1,143 @@
 import * as Sync from "./services/github-sync.js";
 
 const STORAGE_KEY = "fas-studio-v2";
+const HISTORY_LIMIT = 5000; // generous permanent history
 
 export const uid = (prefix = "ID") =>
   `${prefix}-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6).toUpperCase()}`;
 
 export const todayStr = () => new Date().toISOString().slice(0, 10);
+
+/** Built-in system functions that map to classic entry types / balances */
+export function defaultFunctions(board) {
+  const isFine = board === "fine";
+  const prefix = isFine ? "Fine" : "Main";
+  return [
+    {
+      id: `${board}-fn-income`,
+      name: `${prefix} Income`,
+      board,
+      kind: "system",
+      entryType: "income",
+      enabled: true,
+      affectsBalance: "personal", // personal | separate | tracking
+      description: "Money collected as income",
+      links: [],
+      createdAt: new Date().toISOString(),
+      updatedAt: new Date().toISOString(),
+      deletedAt: null,
+      versions: []
+    },
+    {
+      id: `${board}-fn-expenses`,
+      name: "Vouchers & Expenses",
+      board,
+      kind: "system",
+      entryType: "expense",
+      enabled: true,
+      affectsBalance: "personal",
+      description: "Money spent on vouchers / expenses",
+      links: [],
+      createdAt: new Date().toISOString(),
+      updatedAt: new Date().toISOString(),
+      deletedAt: null,
+      versions: []
+    },
+    {
+      id: `${board}-fn-principal`,
+      name: "Money to Give to Principal",
+      board,
+      kind: "system",
+      entryType: "principal",
+      enabled: true,
+      affectsBalance: "separate",
+      description: "Money that must be given to the Principal / Sir (not personal)",
+      links: [],
+      createdAt: new Date().toISOString(),
+      updatedAt: new Date().toISOString(),
+      deletedAt: null,
+      versions: []
+    },
+    {
+      id: `${board}-fn-hold`,
+      name: "Money on Hold",
+      board,
+      kind: "system",
+      entryType: "change",
+      changeTarget: "hold",
+      enabled: true,
+      affectsBalance: "tracking",
+      description: "Money lent or held that is tracked separately",
+      links: [],
+      createdAt: new Date().toISOString(),
+      updatedAt: new Date().toISOString(),
+      deletedAt: null,
+      versions: []
+    },
+    {
+      id: `${board}-fn-change-student`,
+      name: "Change to Student",
+      board,
+      kind: "system",
+      entryType: "change",
+      changeTarget: "student",
+      enabled: true,
+      affectsBalance: "tracking",
+      description: "Pending change to return to students",
+      links: [],
+      createdAt: new Date().toISOString(),
+      updatedAt: new Date().toISOString(),
+      deletedAt: null,
+      versions: []
+    },
+    {
+      id: `${board}-fn-change-principal`,
+      name: "Change to Principal",
+      board,
+      kind: "system",
+      entryType: "change",
+      changeTarget: "principal",
+      enabled: true,
+      affectsBalance: "tracking",
+      description: "Pending change related to Principal",
+      links: [],
+      createdAt: new Date().toISOString(),
+      updatedAt: new Date().toISOString(),
+      deletedAt: null,
+      versions: []
+    },
+    {
+      id: `${board}-fn-transfer`,
+      name: "Channel Transfer",
+      board,
+      kind: "system",
+      entryType: "transfer",
+      enabled: true,
+      affectsBalance: "personal",
+      description: "Move money between cash / mobile / bank",
+      links: [],
+      createdAt: new Date().toISOString(),
+      updatedAt: new Date().toISOString(),
+      deletedAt: null,
+      versions: []
+    },
+    {
+      id: `${board}-fn-other`,
+      name: "Other / Custom Tracking",
+      board,
+      kind: "system",
+      entryType: "custom",
+      enabled: true,
+      affectsBalance: "tracking",
+      description: "Generic tracking-only records that do not affect personal balance by default",
+      links: [],
+      createdAt: new Date().toISOString(),
+      updatedAt: new Date().toISOString(),
+      deletedAt: null,
+      versions: []
+    }
+  ];
+}
 
 export function defaultCards(board) {
   const isFine = board === "fine";
@@ -21,7 +153,8 @@ export function defaultCards(board) {
       accent: "emerald",
       format: "currency",
       hidden: false,
-      autoHideZero: false
+      autoHideZero: false,
+      functionId: `${board}-fn-income`
     },
     {
       id: `${board}-card-expenses`,
@@ -33,7 +166,8 @@ export function defaultCards(board) {
       accent: "rose",
       format: "currency",
       hidden: false,
-      autoHideZero: false
+      autoHideZero: false,
+      functionId: `${board}-fn-expenses`
     },
     {
       id: `${board}-card-liquid`,
@@ -57,7 +191,8 @@ export function defaultCards(board) {
       accent: "amber",
       format: "currency",
       hidden: false,
-      autoHideZero: false
+      autoHideZero: false,
+      functionId: `${board}-fn-principal`
     },
     {
       id: `${board}-card-sir-owes`,
@@ -96,7 +231,8 @@ export function defaultQuickActions(board) {
         presetType: "income",
         presetChannel: "cash",
         presetCategory: "Late Fee Fine",
-        presetSession: "2025-2026"
+        presetSession: "2025-2026",
+        functionId: "fine-fn-income"
       },
       {
         id: "qa-fine-mobile",
@@ -105,7 +241,8 @@ export function defaultQuickActions(board) {
         presetType: "income",
         presetChannel: "mobile",
         presetCategory: "Late Fee Fine",
-        presetSession: "2025-2026"
+        presetSession: "2025-2026",
+        functionId: "fine-fn-income"
       },
       {
         id: "qa-fine-voucher",
@@ -113,7 +250,8 @@ export function defaultQuickActions(board) {
         color: "rose",
         presetType: "expense",
         presetChannel: "cash",
-        presetCategory: "Student Welfare / Activity"
+        presetCategory: "Student Welfare / Activity",
+        functionId: "fine-fn-expenses"
       },
       {
         id: "qa-fine-principal-mobile",
@@ -121,7 +259,8 @@ export function defaultQuickActions(board) {
         color: "amber",
         presetType: "principal",
         presetChannel: "mobile",
-        presetSourceChannel: "cash"
+        presetSourceChannel: "cash",
+        functionId: "fine-fn-principal"
       }
     ];
   }
@@ -133,7 +272,8 @@ export function defaultQuickActions(board) {
       presetType: "income",
       presetChannel: "cash",
       presetCategory: "Certificate Fee",
-      presetSession: "2025-2026"
+      presetSession: "2025-2026",
+      functionId: "main-fn-income"
     },
     {
       id: "qa-main-marksheet",
@@ -142,7 +282,8 @@ export function defaultQuickActions(board) {
       presetType: "income",
       presetChannel: "cash",
       presetCategory: "Marksheet Fee",
-      presetSession: "2024-2025"
+      presetSession: "2024-2025",
+      functionId: "main-fn-income"
     },
     {
       id: "qa-main-voucher",
@@ -150,7 +291,8 @@ export function defaultQuickActions(board) {
       color: "rose",
       presetType: "expense",
       presetChannel: "cash",
-      presetCategory: "Office & Printing"
+      presetCategory: "Office & Printing",
+      functionId: "main-fn-expenses"
     },
     {
       id: "qa-main-principal-bkash",
@@ -158,7 +300,8 @@ export function defaultQuickActions(board) {
       color: "amber",
       presetType: "principal",
       presetChannel: "mobile",
-      presetSourceChannel: "cash"
+      presetSourceChannel: "cash",
+      functionId: "main-fn-principal"
     },
     {
       id: "qa-main-change",
@@ -166,14 +309,15 @@ export function defaultQuickActions(board) {
       color: "orange",
       presetType: "change",
       presetChannel: "cash",
-      presetChangeTarget: "student"
+      presetChangeTarget: "student",
+      functionId: "main-fn-change-student"
     }
   ];
 }
 
 export function defaultState() {
   return {
-    version: 2,
+    version: 3,
     activeBoard: "main",
     sessions: ["2023-2024", "2024-2025", "2025-2026", "2026-2027"],
     feeCategories: {
@@ -219,6 +363,8 @@ export function defaultState() {
         quickActions: defaultQuickActions("fine")
       }
     },
+    functions: [...defaultFunctions("main"), ...defaultFunctions("fine")],
+    headings: [],
     entries: [],
     closings: [],
     audit: [],
@@ -226,10 +372,32 @@ export function defaultState() {
   };
 }
 
+function ensureFunctionDefaults(list, board) {
+  const defaults = defaultFunctions(board);
+  const byId = new Map((list || []).map(f => [f.id, f]));
+  for (const d of defaults) {
+    if (!byId.has(d.id)) {
+      byId.set(d.id, { ...d });
+    } else {
+      // preserve user renames / settings; fill missing fields only
+      const existing = byId.get(d.id);
+      byId.set(d.id, {
+        ...d,
+        ...existing,
+        kind: existing.kind || d.kind,
+        entryType: existing.entryType || d.entryType,
+        versions: Array.isArray(existing.versions) ? existing.versions : []
+      });
+    }
+  }
+  return [...byId.values()];
+}
+
 function sanitize(raw) {
   const d = defaultState();
   if (!raw || typeof raw !== "object") return d;
   const s = { ...d, ...raw };
+  s.version = Math.max(Number(raw.version) || 2, 3);
   s.sessions = Array.isArray(raw.sessions) && raw.sessions.length ? raw.sessions : d.sessions;
   s.feeCategories = {
     main: Array.isArray(raw.feeCategories?.main) && raw.feeCategories.main.length ? raw.feeCategories.main : d.feeCategories.main,
@@ -248,7 +416,36 @@ function sanitize(raw) {
       quickActions: Array.isArray(raw.boards?.fine?.quickActions) ? raw.boards.fine.quickActions : d.boards.fine.quickActions
     }
   };
-  s.entries = Array.isArray(raw.entries) ? raw.entries : [];
+  // Non-destructive migration of functions
+  const rawFns = Array.isArray(raw.functions) ? raw.functions : [];
+  s.functions = [
+    ...ensureFunctionDefaults(rawFns.filter(f => f.board === "main" || !f.board), "main"),
+    ...ensureFunctionDefaults(rawFns.filter(f => f.board === "fine"), "fine")
+  ];
+  // Keep any extra custom functions the user already created
+  for (const f of rawFns) {
+    if (!s.functions.find(x => x.id === f.id)) {
+      s.functions.push({
+        versions: [],
+        deletedAt: null,
+        enabled: true,
+        affectsBalance: "tracking",
+        links: [],
+        kind: "custom",
+        ...f
+      });
+    }
+  }
+  s.headings = Array.isArray(raw.headings) ? raw.headings.map(h => ({
+    versions: [],
+    deletedAt: null,
+    ...h
+  })) : [];
+  s.entries = Array.isArray(raw.entries) ? raw.entries.map(e => ({
+    deletedAt: null,
+    versions: Array.isArray(e.versions) ? e.versions : [],
+    ...e
+  })) : [];
   s.closings = Array.isArray(raw.closings) ? raw.closings : [];
   s.audit = Array.isArray(raw.audit) ? raw.audit : [];
   s.cashCounter = { ...d.cashCounter, ...(raw.cashCounter || {}) };
@@ -274,21 +471,112 @@ export function saveLocal() {
   }
 }
 
-export function logAudit(action, detail = "", board = state.activeBoard) {
-  state.audit.unshift({
+/**
+ * Permanent history logger.
+ * Never permanently erases history. Soft-caps only the very oldest pure audit noise.
+ */
+export function logAudit(action, detail = "", board = state.activeBoard, meta = {}) {
+  const entry = {
     id: uid("AUD"),
     at: new Date().toISOString(),
     board,
     action,
-    detail
-  });
-  if (state.audit.length > 500) state.audit.length = 500;
+    detail,
+    entityType: meta.entityType || null,
+    entityId: meta.entityId || null,
+    before: meta.before != null ? structuredCloneSafe(meta.before) : null,
+    after: meta.after != null ? structuredCloneSafe(meta.after) : null,
+    restoredFrom: meta.restoredFrom || null
+  };
+  state.audit.unshift(entry);
+  // Soft cap only if extremely large; keep all important restore/config events
+  if (state.audit.length > HISTORY_LIMIT) {
+    // Prefer dropping oldest plain "Moved card" style noise first
+    const keep = [];
+    const dropCandidates = [];
+    for (const a of state.audit) {
+      const important = a.before || a.after || a.restoredFrom ||
+        /restore|backup|delete|rename|function|heading|config|version/i.test(a.action || "");
+      if (important) keep.push(a);
+      else dropCandidates.push(a);
+    }
+    const room = HISTORY_LIMIT - keep.length;
+    state.audit = [...keep, ...dropCandidates.slice(0, Math.max(0, room))];
+  }
 }
 
-export function commit(auditAction = "", auditDetail = "", board = state.activeBoard) {
-  if (auditAction) logAudit(auditAction, auditDetail, board);
+function structuredCloneSafe(obj) {
+  try {
+    return JSON.parse(JSON.stringify(obj));
+  } catch {
+    return obj;
+  }
+}
+
+export function commit(auditAction = "", auditDetail = "", board = state.activeBoard, meta = {}) {
+  if (auditAction) logAudit(auditAction, auditDetail, board, meta);
   saveLocal();
   Sync.changed();
+}
+
+/** Snapshot current value into versions[] then apply patch */
+export function pushVersion(entity, reason = "edit") {
+  if (!entity) return;
+  if (!Array.isArray(entity.versions)) entity.versions = [];
+  const snap = structuredCloneSafe(entity);
+  delete snap.versions; // avoid nesting
+  entity.versions.unshift({
+    at: new Date().toISOString(),
+    reason,
+    snapshot: snap
+  });
+  // Keep last 50 versions per entity
+  if (entity.versions.length > 50) entity.versions.length = 50;
+  entity.updatedAt = new Date().toISOString();
+}
+
+export function restoreVersion(entity, versionIndex, entityType, board) {
+  if (!entity || !entity.versions || !entity.versions[versionIndex]) return false;
+  const ver = entity.versions[versionIndex];
+  const before = structuredCloneSafe(entity);
+  pushVersion(entity, `pre-restore from ${ver.at}`);
+  const snap = ver.snapshot;
+  // Apply snapshot fields except id / versions
+  Object.keys(snap).forEach(k => {
+    if (k === "id" || k === "versions") return;
+    entity[k] = structuredCloneSafe(snap[k]);
+  });
+  entity.updatedAt = new Date().toISOString();
+  entity.deletedAt = snap.deletedAt || null;
+  commit(
+    `Restored ${entityType} version`,
+    `${entity.name || entity.title || entity.id} ← ${ver.at}`,
+    board || state.activeBoard,
+    {
+      entityType,
+      entityId: entity.id,
+      before,
+      after: structuredCloneSafe(entity),
+      restoredFrom: ver.at
+    }
+  );
+  return true;
+}
+
+export function softDeleteEntity(collection, id, entityType, board) {
+  const item = collection.find(x => x.id === id);
+  if (!item) return false;
+  const before = structuredCloneSafe(item);
+  pushVersion(item, "soft-delete");
+  item.deletedAt = new Date().toISOString();
+  item.updatedAt = item.deletedAt;
+  commit(`Soft-deleted ${entityType}`, item.name || item.title || id, board, {
+    entityType,
+    entityId: id,
+    before,
+    after: structuredCloneSafe(item)
+  });
+  return true;
 }
 
 export function mergeRemoteState(remoteRaw) {
@@ -310,12 +598,14 @@ export function mergeRemoteState(remoteRaw) {
         }
       }
     }
-    return [...map.values()].sort((a, b) => (b.date || b.createdAt || "").localeCompare(a.date || a.createdAt || ""));
+    return [...map.values()].sort((a, b) => (b.date || b.createdAt || b.at || "").localeCompare(a.date || a.createdAt || a.at || ""));
   };
 
   state.entries = mergeById(state.entries, remote.entries);
   state.closings = mergeById(state.closings, remote.closings);
-  state.audit = mergeById(state.audit, remote.audit).slice(0, 500);
+  state.audit = mergeById(state.audit, remote.audit).slice(0, HISTORY_LIMIT);
+  state.functions = mergeById(state.functions, remote.functions);
+  state.headings = mergeById(state.headings, remote.headings);
   state.sessions = [...new Set([...remote.sessions, ...state.sessions])];
   state.feeCategories.main = [...new Set([...remote.feeCategories.main, ...state.feeCategories.main])];
   state.feeCategories.fine = [...new Set([...remote.feeCategories.fine, ...state.feeCategories.fine])];
@@ -335,4 +625,17 @@ export function replaceAllState(nextRaw) {
   Object.assign(state, clean);
   saveLocal();
   Sync.changed();
+}
+
+/** Active (non-deleted) functions for a board */
+export function activeFunctions(board = state.activeBoard) {
+  return (state.functions || []).filter(f => f.board === board && !f.deletedAt && f.enabled !== false);
+}
+
+export function allFunctions(board = state.activeBoard) {
+  return (state.functions || []).filter(f => f.board === board);
+}
+
+export function activeHeadings(board = state.activeBoard) {
+  return (state.headings || []).filter(h => h.board === board && !h.deletedAt);
 }

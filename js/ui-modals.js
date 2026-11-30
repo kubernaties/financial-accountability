@@ -1,6 +1,19 @@
-import { state, commit, uid, todayStr } from "./store.js";
-import { computeBoardMetrics, evaluateFormula, FORMULA_VARIABLES, fmtMoney } from "./engine.js";
+import {
+  state,
+  commit,
+  uid,
+  todayStr,
+  activeFunctions,
+  allFunctions,
+  activeHeadings,
+  pushVersion,
+  restoreVersion,
+  softDeleteEntity
+} from "./store.js";
+import { computeBoardMetrics, evaluateFormula, FORMULA_VARIABLES, fmtMoney, functionOpenTotal } from "./engine.js";
 import * as Sync from "./services/github-sync.js";
+
+export { activeFunctions, allFunctions, activeHeadings };
 
 const root = () => document.getElementById("modal-root");
 
@@ -31,6 +44,10 @@ export function openEntryModal(preset = {}, existing = null) {
   const sourceChannel = existing?.sourceChannel || preset.presetSourceChannel || channel;
   const feeCats = state.feeCategories[board] || [];
   const expCats = state.expenseCategories || [];
+  const fns = activeFunctions(board);
+  const headings = activeHeadings(board);
+  const defaultFnId = existing?.functionId || preset.functionId ||
+    (fns.find(f => f.entryType === type)?.id || "");
 
   openModal(`
     <div class="section-head">
@@ -40,6 +57,20 @@ export function openEntryModal(preset = {}, existing = null) {
     <form id="entry-form">
       <div class="form-grid">
         <div class="field">
+          <label>Function</label>
+          <select name="functionId" id="f-function">
+            ${fns.map(f => `<option value="${f.id}" ${(defaultFnId === f.id) ? "selected" : ""}>${f.name}</option>`).join("")}
+            <option value="" ${!defaultFnId ? "selected" : ""}>— Classic type only —</option>
+          </select>
+        </div>
+        <div class="field">
+          <label>Heading / Section (optional)</label>
+          <select name="headingId">
+            <option value="">— none —</option>
+            ${headings.map(h => `<option value="${h.id}" ${existing?.headingId === h.id ? "selected" : ""}>${h.name}</option>`).join("")}
+          </select>
+        </div>
+        <div class="field">
           <label>Entry Type</label>
           <select name="type" id="f-type">
             <option value="income" ${type === "income" ? "selected" : ""}>Collect Income</option>
@@ -47,6 +78,7 @@ export function openEntryModal(preset = {}, existing = null) {
             <option value="principal" ${type === "principal" ? "selected" : ""}>Give to Principal / Sir</option>
             <option value="transfer" ${type === "transfer" ? "selected" : ""}>Channel Transfer (Cash ↔ Mobile)</option>
             <option value="change" ${type === "change" ? "selected" : ""}>Pending Change / Lend Hold</option>
+            <option value="custom" ${type === "custom" ? "selected" : ""}>Custom / Tracking</option>
           </select>
         </div>
         <div class="field">
@@ -177,19 +209,36 @@ export function openEntryModal(preset = {}, existing = null) {
       changeTarget: fd.get("changeTarget") || "student",
       settled: existing?.settled || false,
       note: (fd.get("note") || "").trim(),
+      functionId: fd.get("functionId") || null,
+      headingId: fd.get("headingId") || null,
       createdAt: existing?.createdAt || new Date().toISOString(),
       updatedAt: new Date().toISOString(),
-      closedId: existing?.closedId || null
+      closedId: existing?.closedId || null,
+      deletedAt: existing?.deletedAt || null,
+      versions: existing?.versions || []
     };
 
     if (existing) {
       const idx = state.entries.findIndex(x => x.id === existing.id);
-      if (idx >= 0) state.entries[idx] = record;
-      commit("Edited entry", `${record.type} ৳${record.amount}`, board);
+      if (idx >= 0) {
+        pushVersion(state.entries[idx], "edit");
+        const before = JSON.parse(JSON.stringify(state.entries[idx]));
+        Object.assign(state.entries[idx], record);
+        commit("Edited entry", `${record.type} ৳${record.amount}`, board, {
+          entityType: "transaction",
+          entityId: record.id,
+          before,
+          after: JSON.parse(JSON.stringify(state.entries[idx]))
+        });
+      }
       showToast("Entry updated");
     } else {
       state.entries.unshift(record);
-      commit("Added entry", `${record.type} ৳${record.amount} (${record.category || record.channel})`, board);
+      commit("Added entry", `${record.type} ৳${record.amount} (${record.category || record.channel})`, board, {
+        entityType: "transaction",
+        entityId: record.id,
+        after: JSON.parse(JSON.stringify(record))
+      });
       showToast("Saved to " + board.toUpperCase());
     }
     closeModal();
@@ -547,4 +596,594 @@ export function openGitHubSyncModal() {
       showToast(err.message, "error");
     }
   };
+}
+
+/* ========== Manage Functions & Headings ========== */
+
+export function openManageFunctionsModal() {
+  const board = state.activeBoard;
+  const fns = allFunctions(board);
+  const headings = (state.headings || []).filter(h => h.board === board);
+
+  openModal(`
+    <div class="section-head">
+      <h3 class="section-title">Manage Functions & Headings (${board.toUpperCase()})</h3>
+      <button class="btn sm" id="mf-close">✕</button>
+    </div>
+    <p style="font-size:0.82rem;color:var(--text-soft);margin:0 0 12px">
+      Enable, disable, rename, create, and link any financial function. Soft-deleted items stay in history forever.
+    </p>
+    <div style="display:flex;flex-wrap:wrap;gap:8px;margin-bottom:14px">
+      <button class="btn sm emerald" id="mf-new-fn">+ New Function</button>
+      <button class="btn sm sky" id="mf-new-heading">+ New Heading / Section</button>
+    </div>
+
+    <div class="section-box" style="margin-bottom:14px">
+      <h4 class="section-title" style="font-size:0.95rem">Headings / Sections</h4>
+      ${!headings.length ? `<p style="color:var(--text-dim);font-size:0.82rem">No custom headings yet. Create one for groups such as “Money to Give to Principal”.</p>` : `
+        <div class="table-wrap">
+          <table>
+            <thead><tr><th>Name</th><th>Status</th><th>Actions</th></tr></thead>
+            <tbody>
+              ${headings.map(h => `
+                <tr style="${h.deletedAt ? "opacity:0.5" : ""}">
+                  <td><strong>${escapeHtml(h.name)}</strong>
+                    ${h.description ? `<div style="font-size:0.75rem;color:var(--text-dim)">${escapeHtml(h.description)}</div>` : ""}
+                  </td>
+                  <td>${h.deletedAt ? `<span class="pill">Deleted</span>` : `<span class="pill" style="background:var(--green-soft)">Active</span>`}</td>
+                  <td style="white-space:nowrap">
+                    <button class="btn sm" data-h-details="${h.id}">Details</button>
+                    <button class="btn sm" data-h-edit="${h.id}">Edit</button>
+                    ${!h.deletedAt ? `<button class="btn sm danger" data-h-del="${h.id}">Delete</button>` : ""}
+                  </td>
+                </tr>
+              `).join("")}
+            </tbody>
+          </table>
+        </div>
+      `}
+    </div>
+
+    <div class="section-box">
+      <h4 class="section-title" style="font-size:0.95rem">Functions</h4>
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr>
+              <th>Name</th>
+              <th>Type</th>
+              <th>Affects</th>
+              <th>Enabled</th>
+              <th>Open Total</th>
+              <th>Actions</th>
+            </tr>
+          </thead>
+          <tbody>
+            ${fns.map(f => {
+              const total = functionOpenTotal(f.id, board);
+              return `
+                <tr style="${f.deletedAt ? "opacity:0.45" : ""}">
+                  <td>
+                    <strong>${escapeHtml(f.name)}</strong>
+                    ${f.kind === "system" ? `<span class="pill">System</span>` : `<span class="pill">Custom</span>`}
+                    ${f.description ? `<div style="font-size:0.74rem;color:var(--text-dim)">${escapeHtml(f.description)}</div>` : ""}
+                  </td>
+                  <td>${f.entryType || "—"}</td>
+                  <td>${f.affectsBalance || "personal"}</td>
+                  <td>
+                    <label style="display:flex;align-items:center;gap:6px;cursor:pointer">
+                      <input type="checkbox" data-fn-toggle="${f.id}" ${f.enabled !== false && !f.deletedAt ? "checked" : ""} ${f.deletedAt ? "disabled" : ""}>
+                      ${f.enabled !== false && !f.deletedAt ? "On" : "Off"}
+                    </label>
+                  </td>
+                  <td>${fmtMoney(total)}</td>
+                  <td style="white-space:nowrap">
+                    <button class="btn sm" data-fn-details="${f.id}">Details</button>
+                    <button class="btn sm" data-fn-edit="${f.id}">Edit</button>
+                    ${!f.deletedAt ? `<button class="btn sm danger" data-fn-del="${f.id}">Delete</button>` : ""}
+                  </td>
+                </tr>
+              `;
+            }).join("")}
+          </tbody>
+        </table>
+      </div>
+    </div>
+  `);
+
+  document.getElementById("mf-close").onclick = closeModal;
+
+  document.getElementById("mf-new-fn").onclick = () => openEditFunctionModal(null);
+  document.getElementById("mf-new-heading").onclick = () => openEditHeadingModal(null);
+
+  document.querySelectorAll("[data-fn-toggle]").forEach(cb => {
+    cb.onchange = () => {
+      const f = state.functions.find(x => x.id === cb.dataset.fnToggle);
+      if (!f) return;
+      const before = JSON.parse(JSON.stringify(f));
+      pushVersion(f, "toggle-enabled");
+      f.enabled = cb.checked;
+      f.updatedAt = new Date().toISOString();
+      commit(cb.checked ? "Enabled function" : "Disabled function", f.name, board, {
+        entityType: "function", entityId: f.id, before, after: JSON.parse(JSON.stringify(f))
+      });
+      openManageFunctionsModal();
+    };
+  });
+
+  document.querySelectorAll("[data-fn-edit]").forEach(btn => {
+    btn.onclick = () => {
+      const f = state.functions.find(x => x.id === btn.dataset.fnEdit);
+      if (f) openEditFunctionModal(f);
+    };
+  });
+  document.querySelectorAll("[data-fn-details]").forEach(btn => {
+    btn.onclick = () => openFunctionDetailsModal(btn.dataset.fnDetails);
+  });
+  document.querySelectorAll("[data-fn-del]").forEach(btn => {
+    btn.onclick = () => {
+      if (!confirm("Soft-delete this function? History is kept forever and you can restore later.")) return;
+      softDeleteEntity(state.functions, btn.dataset.fnDel, "function", board);
+      openManageFunctionsModal();
+    };
+  });
+
+  document.querySelectorAll("[data-h-edit]").forEach(btn => {
+    btn.onclick = () => {
+      const h = state.headings.find(x => x.id === btn.dataset.hEdit);
+      if (h) openEditHeadingModal(h);
+    };
+  });
+  document.querySelectorAll("[data-h-details]").forEach(btn => {
+    btn.onclick = () => openHeadingDetailsModal(btn.dataset.hDetails);
+  });
+  document.querySelectorAll("[data-h-del]").forEach(btn => {
+    btn.onclick = () => {
+      if (!confirm("Soft-delete this heading? Records and history remain.")) return;
+      softDeleteEntity(state.headings, btn.dataset.hDel, "heading", board);
+      openManageFunctionsModal();
+    };
+  });
+}
+
+function escapeHtml(s) {
+  return String(s || "").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
+}
+
+export function openEditFunctionModal(existing = null) {
+  const board = state.activeBoard;
+  const otherFns = allFunctions(board).filter(f => !f.deletedAt && (!existing || f.id !== existing.id));
+  const links = existing?.links || [];
+
+  openModal(`
+    <div class="section-head">
+      <h3 class="section-title">${existing ? "Edit Function" : "Create Function"}</h3>
+      <button class="btn sm" id="ef-close">✕</button>
+    </div>
+    <form id="ef-form">
+      <div class="form-grid">
+        <div class="field full">
+          <label>Function Name (anything you want)</label>
+          <input type="text" name="name" required value="${escapeHtml(existing?.name || "")}" placeholder="e.g. Money to Give to Principal, Secondary Income…">
+        </div>
+        <div class="field">
+          <label>Entry Type Behavior</label>
+          <select name="entryType">
+            ${["income", "expense", "principal", "transfer", "change", "custom"].map(t =>
+              `<option value="${t}" ${(existing?.entryType || "custom") === t ? "selected" : ""}>${t}</option>`
+            ).join("")}
+          </select>
+        </div>
+        <div class="field">
+          <label>Affects Balance</label>
+          <select name="affectsBalance">
+            <option value="personal" ${(existing?.affectsBalance || "personal") === "personal" ? "selected" : ""}>Personal available balance</option>
+            <option value="separate" ${existing?.affectsBalance === "separate" ? "selected" : ""}>Separate balance (e.g. Principal money)</option>
+            <option value="tracking" ${existing?.affectsBalance === "tracking" ? "selected" : ""}>Tracking only (no personal impact)</option>
+          </select>
+        </div>
+        <div class="field" id="ef-change-target-wrap" style="display:${(existing?.entryType === "change") ? "flex" : "none"}">
+          <label>Change / Hold Target</label>
+          <select name="changeTarget">
+            <option value="student" ${existing?.changeTarget === "student" ? "selected" : ""}>Student</option>
+            <option value="principal" ${existing?.changeTarget === "principal" ? "selected" : ""}>Principal</option>
+            <option value="hold" ${existing?.changeTarget === "hold" ? "selected" : ""}>Hold / Lent</option>
+          </select>
+        </div>
+        <div class="field full">
+          <label>Description (optional)</label>
+          <input type="text" name="description" value="${escapeHtml(existing?.description || "")}" placeholder="What this function is for">
+        </div>
+        <div class="field full">
+          <label>Link to other function (optional)</label>
+          <div style="display:flex;gap:8px;flex-wrap:wrap">
+            <select name="linkTarget" style="flex:1">
+              <option value="">— none —</option>
+              ${otherFns.map(f => `<option value="${f.id}" ${links[0]?.targetId === f.id ? "selected" : ""}>${escapeHtml(f.name)}</option>`).join("")}
+            </select>
+            <select name="linkOp">
+              <option value="add" ${links[0]?.op === "add" ? "selected" : ""}>Add</option>
+              <option value="sub" ${links[0]?.op === "sub" ? "selected" : ""}>Subtract</option>
+              <option value="mul" ${links[0]?.op === "mul" ? "selected" : ""}>Multiply</option>
+              <option value="div" ${links[0]?.op === "div" ? "selected" : ""}>Divide</option>
+              <option value="transfer" ${links[0]?.op === "transfer" ? "selected" : ""}>Transfer</option>
+              <option value="track" ${links[0]?.op === "track" ? "selected" : ""}>Track only</option>
+            </select>
+          </div>
+          <p style="font-size:0.75rem;color:var(--text-dim);margin:4px 0 0">When an amount is recorded on this function, the linked function is updated with the chosen operation.</p>
+        </div>
+        <div class="field">
+          <label style="display:flex;align-items:center;gap:8px;cursor:pointer">
+            <input type="checkbox" name="enabled" ${existing?.enabled !== false ? "checked" : ""}>
+            Enabled
+          </label>
+        </div>
+      </div>
+      <div style="display:flex;justify-content:flex-end;gap:8px;margin-top:12px">
+        <button type="button" class="btn" id="ef-cancel">Cancel</button>
+        <button type="submit" class="btn primary">Save Function</button>
+      </div>
+    </form>
+  `);
+
+  document.getElementById("ef-close").onclick = () => openManageFunctionsModal();
+  document.getElementById("ef-cancel").onclick = () => openManageFunctionsModal();
+
+  const typeSel = document.querySelector('#ef-form select[name="entryType"]');
+  typeSel.onchange = () => {
+    document.getElementById("ef-change-target-wrap").style.display = typeSel.value === "change" ? "flex" : "none";
+  };
+
+  document.getElementById("ef-form").onsubmit = e => {
+    e.preventDefault();
+    const fd = new FormData(e.target);
+    const name = (fd.get("name") || "").trim();
+    if (!name) return;
+    const linkTarget = fd.get("linkTarget");
+    const linksArr = linkTarget ? [{ targetId: linkTarget, op: fd.get("linkOp") || "add" }] : [];
+
+    if (existing) {
+      const before = JSON.parse(JSON.stringify(existing));
+      pushVersion(existing, "edit");
+      existing.name = name;
+      existing.entryType = fd.get("entryType");
+      existing.affectsBalance = fd.get("affectsBalance");
+      existing.changeTarget = fd.get("changeTarget") || existing.changeTarget;
+      existing.description = (fd.get("description") || "").trim();
+      existing.links = linksArr;
+      existing.enabled = !!fd.get("enabled");
+      existing.updatedAt = new Date().toISOString();
+      commit("Edited function", name, board, {
+        entityType: "function", entityId: existing.id, before, after: JSON.parse(JSON.stringify(existing))
+      });
+    } else {
+      const fn = {
+        id: uid("FN"),
+        name,
+        board,
+        kind: "custom",
+        entryType: fd.get("entryType") || "custom",
+        affectsBalance: fd.get("affectsBalance") || "tracking",
+        changeTarget: fd.get("changeTarget") || null,
+        description: (fd.get("description") || "").trim(),
+        links: linksArr,
+        enabled: !!fd.get("enabled"),
+        createdAt: new Date().toISOString(),
+        updatedAt: new Date().toISOString(),
+        deletedAt: null,
+        versions: []
+      };
+      state.functions.push(fn);
+      commit("Created function", name, board, {
+        entityType: "function", entityId: fn.id, after: JSON.parse(JSON.stringify(fn))
+      });
+    }
+    openManageFunctionsModal();
+  };
+}
+
+export function openEditHeadingModal(existing = null) {
+  const board = state.activeBoard;
+  openModal(`
+    <div class="section-head">
+      <h3 class="section-title">${existing ? "Edit Heading" : "Create Heading / Section"}</h3>
+      <button class="btn sm" id="eh-close">✕</button>
+    </div>
+    <form id="eh-form">
+      <div class="form-grid">
+        <div class="field full">
+          <label>Heading Name</label>
+          <input type="text" name="name" required value="${escapeHtml(existing?.name || "")}" placeholder="e.g. Money to Give to Principal">
+        </div>
+        <div class="field full">
+          <label>Description (optional)</label>
+          <input type="text" name="description" value="${escapeHtml(existing?.description || "")}" placeholder="This money is not personal income">
+        </div>
+      </div>
+      <div style="display:flex;justify-content:flex-end;gap:8px;margin-top:12px">
+        <button type="button" class="btn" id="eh-cancel">Cancel</button>
+        <button type="submit" class="btn primary">Save Heading</button>
+      </div>
+    </form>
+  `);
+  document.getElementById("eh-close").onclick = () => openManageFunctionsModal();
+  document.getElementById("eh-cancel").onclick = () => openManageFunctionsModal();
+  document.getElementById("eh-form").onsubmit = e => {
+    e.preventDefault();
+    const fd = new FormData(e.target);
+    const name = (fd.get("name") || "").trim();
+    if (!name) return;
+    if (existing) {
+      const before = JSON.parse(JSON.stringify(existing));
+      pushVersion(existing, "edit");
+      existing.name = name;
+      existing.description = (fd.get("description") || "").trim();
+      existing.updatedAt = new Date().toISOString();
+      commit("Edited heading", name, board, {
+        entityType: "heading", entityId: existing.id, before, after: JSON.parse(JSON.stringify(existing))
+      });
+    } else {
+      const h = {
+        id: uid("HDG"),
+        name,
+        board,
+        description: (fd.get("description") || "").trim(),
+        createdAt: new Date().toISOString(),
+        updatedAt: new Date().toISOString(),
+        deletedAt: null,
+        versions: []
+      };
+      state.headings.push(h);
+      commit("Created heading", name, board, {
+        entityType: "heading", entityId: h.id, after: JSON.parse(JSON.stringify(h))
+      });
+    }
+    openManageFunctionsModal();
+  };
+}
+
+export function openFunctionDetailsModal(functionId) {
+  const board = state.activeBoard;
+  const f = state.functions.find(x => x.id === functionId);
+  if (!f) return;
+  const metrics = computeBoardMetrics(board);
+  const total = metrics.functionTotals?.[f.id] ?? functionOpenTotal(f.id, board);
+  const txs = state.entries
+    .filter(e => e.functionId === f.id || (!e.functionId && e.type === f.entryType && e.board === board))
+    .sort((a, b) => (b.date || "").localeCompare(a.date || ""));
+  const hist = state.audit.filter(a => a.entityId === f.id || (a.detail || "").includes(f.name)).slice(0, 40);
+
+  openModal(`
+    <div class="section-head">
+      <h3 class="section-title">${escapeHtml(f.name)} — Details</h3>
+      <button class="btn sm" id="fd-close">✕</button>
+    </div>
+    <div class="form-grid" style="margin-bottom:12px">
+      <div class="field"><label>Status</label><div>${f.deletedAt ? "Deleted" : (f.enabled === false ? "Disabled" : "Enabled")} · ${f.kind}</div></div>
+      <div class="field"><label>Open Total</label><div style="font-size:1.2rem;font-weight:700;color:var(--accent)">${fmtMoney(total)}</div></div>
+      <div class="field"><label>Affects</label><div>${f.affectsBalance || "personal"}</div></div>
+      <div class="field"><label>Entry Type</label><div>${f.entryType}</div></div>
+      <div class="field full"><label>Description</label><div>${escapeHtml(f.description || "—")}</div></div>
+      <div class="field full"><label>Links</label><div>${
+        (f.links || []).length
+          ? f.links.map(l => {
+              const t = state.functions.find(x => x.id === l.targetId);
+              return `${l.op} → ${t ? t.name : l.targetId}`;
+            }).join(", ")
+          : "None"
+      }</div></div>
+    </div>
+
+    <h4 class="section-title" style="font-size:0.9rem">Transactions (${txs.length})</h4>
+    <div class="table-wrap" style="max-height:220px;overflow:auto;margin-bottom:14px">
+      <table>
+        <thead><tr><th>Date</th><th>Type</th><th>Amount</th><th>Channel</th><th>Note</th><th></th></tr></thead>
+        <tbody>
+          ${txs.slice(0, 80).map(e => `
+            <tr style="${e.deletedAt ? "opacity:0.5" : ""}">
+              <td>${e.date}</td>
+              <td>${e.type}</td>
+              <td>${fmtMoney(e.amount)}</td>
+              <td>${e.channel || "—"}</td>
+              <td>${escapeHtml(e.note || e.category || "")}</td>
+              <td><button class="btn sm" data-tx-hist="${e.id}">History</button></td>
+            </tr>
+          `).join("") || `<tr><td colspan="6" style="color:var(--text-dim)">No transactions yet</td></tr>`}
+        </tbody>
+      </table>
+    </div>
+
+    <h4 class="section-title" style="font-size:0.9rem">Versions & Config History</h4>
+    <div class="table-wrap" style="max-height:180px;overflow:auto">
+      <table>
+        <thead><tr><th>When</th><th>Reason / Action</th><th></th></tr></thead>
+        <tbody>
+          ${(f.versions || []).map((v, i) => `
+            <tr>
+              <td style="font-size:0.78rem">${new Date(v.at).toLocaleString()}</td>
+              <td>${escapeHtml(v.reason || "snapshot")}</td>
+              <td><button class="btn sm" data-restore-fn="${i}">Restore this version</button></td>
+            </tr>
+          `).join("") || `<tr><td colspan="3" style="color:var(--text-dim)">No prior versions</td></tr>`}
+          ${hist.map(a => `
+            <tr>
+              <td style="font-size:0.78rem">${new Date(a.at).toLocaleString()}</td>
+              <td><strong>${escapeHtml(a.action)}</strong> — ${escapeHtml(a.detail || "")}</td>
+              <td></td>
+            </tr>
+          `).join("")}
+        </tbody>
+      </table>
+    </div>
+    <div style="display:flex;justify-content:flex-end;gap:8px;margin-top:12px">
+      <button class="btn" id="fd-back">Back to Manage</button>
+      <button class="btn primary" id="fd-edit">Edit Function</button>
+    </div>
+  `);
+
+  document.getElementById("fd-close").onclick = closeModal;
+  document.getElementById("fd-back").onclick = () => openManageFunctionsModal();
+  document.getElementById("fd-edit").onclick = () => openEditFunctionModal(f);
+  document.querySelectorAll("[data-restore-fn]").forEach(btn => {
+    btn.onclick = () => {
+      if (!confirm("Restore this earlier version? A new history entry will be created; later history is kept.")) return;
+      restoreVersion(f, Number(btn.dataset.restoreFn), "function", board);
+      openFunctionDetailsModal(functionId);
+    };
+  });
+  document.querySelectorAll("[data-tx-hist]").forEach(btn => {
+    btn.onclick = () => openTransactionHistoryModal(btn.dataset.txHist);
+  });
+}
+
+export function openHeadingDetailsModal(headingId) {
+  const board = state.activeBoard;
+  const h = state.headings.find(x => x.id === headingId);
+  if (!h) return;
+  const metrics = computeBoardMetrics(board);
+  const total = metrics.headingTotals?.[h.id] || 0;
+  const txs = state.entries.filter(e => e.headingId === h.id).sort((a, b) => (b.date || "").localeCompare(a.date || ""));
+
+  openModal(`
+    <div class="section-head">
+      <h3 class="section-title">${escapeHtml(h.name)} — Heading Details</h3>
+      <button class="btn sm" id="hd-close">✕</button>
+    </div>
+    <p style="color:var(--text-soft);font-size:0.85rem">${escapeHtml(h.description || "")}</p>
+    <div style="font-size:1.3rem;font-weight:700;margin:10px 0;color:var(--accent)">Total: ${fmtMoney(total)}</div>
+    <div class="table-wrap" style="max-height:280px;overflow:auto">
+      <table>
+        <thead><tr><th>Date</th><th>Type</th><th>Amount</th><th>Note</th></tr></thead>
+        <tbody>
+          ${txs.map(e => `<tr><td>${e.date}</td><td>${e.type}</td><td>${fmtMoney(e.amount)}</td><td>${escapeHtml(e.note || "")}</td></tr>`).join("") ||
+            `<tr><td colspan="4" style="color:var(--text-dim)">No linked transactions</td></tr>`}
+        </tbody>
+      </table>
+    </div>
+    <div style="margin-top:12px;display:flex;justify-content:flex-end;gap:8px">
+      <button class="btn" id="hd-back">Back</button>
+      <button class="btn primary" id="hd-edit">Edit Heading</button>
+    </div>
+  `);
+  document.getElementById("hd-close").onclick = closeModal;
+  document.getElementById("hd-back").onclick = () => openManageFunctionsModal();
+  document.getElementById("hd-edit").onclick = () => openEditHeadingModal(h);
+}
+
+export function openTransactionHistoryModal(txId) {
+  const e = state.entries.find(x => x.id === txId);
+  if (!e) return;
+  const hist = state.audit.filter(a => a.entityId === txId).slice(0, 30);
+  openModal(`
+    <div class="section-head">
+      <h3 class="section-title">Transaction History</h3>
+      <button class="btn sm" id="th-close">✕</button>
+    </div>
+    <div class="form-grid" style="margin-bottom:10px">
+      <div class="field"><label>Amount</label><div>${fmtMoney(e.amount)}</div></div>
+      <div class="field"><label>Type</label><div>${e.type}</div></div>
+      <div class="field"><label>Date</label><div>${e.date}</div></div>
+      <div class="field"><label>Status</label><div>${e.deletedAt ? "Soft-deleted" : (e.closedId ? "Closed" : "Open")}</div></div>
+      <div class="field full"><label>Note</label><div>${escapeHtml(e.note || "—")}</div></div>
+    </div>
+    <h4 class="section-title" style="font-size:0.9rem">Versions</h4>
+    <div class="table-wrap">
+      <table>
+        <thead><tr><th>When</th><th>Reason</th><th></th></tr></thead>
+        <tbody>
+          ${(e.versions || []).map((v, i) => `
+            <tr>
+              <td style="font-size:0.78rem">${new Date(v.at).toLocaleString()}</td>
+              <td>${escapeHtml(v.reason)}</td>
+              <td><button class="btn sm" data-restore-tx="${i}">Restore</button></td>
+            </tr>
+          `).join("") || `<tr><td colspan="3" style="color:var(--text-dim)">No prior versions</td></tr>`}
+        </tbody>
+      </table>
+    </div>
+    <h4 class="section-title" style="font-size:0.9rem;margin-top:12px">Audit trail</h4>
+    <div class="table-wrap" style="max-height:160px;overflow:auto">
+      <table>
+        <thead><tr><th>Time</th><th>Action</th><th>Detail</th></tr></thead>
+        <tbody>
+          ${hist.map(a => `
+            <tr>
+              <td style="font-size:0.78rem">${new Date(a.at).toLocaleString()}</td>
+              <td>${escapeHtml(a.action)}</td>
+              <td>${escapeHtml(a.detail || "")}</td>
+            </tr>
+          `).join("") || `<tr><td colspan="3" style="color:var(--text-dim)">No audit rows for this id</td></tr>`}
+        </tbody>
+      </table>
+    </div>
+  `);
+  document.getElementById("th-close").onclick = closeModal;
+  document.querySelectorAll("[data-restore-tx]").forEach(btn => {
+    btn.onclick = () => {
+      if (!confirm("Restore this transaction version? Later history is preserved.")) return;
+      restoreVersion(e, Number(btn.dataset.restoreTx), "transaction", e.board);
+      openTransactionHistoryModal(txId);
+    };
+  });
+}
+
+export function openFullHistoryModal(initialFilter = "") {
+  const board = state.activeBoard;
+  let filter = initialFilter;
+  const renderList = () => {
+    const q = filter.toLowerCase().trim();
+    const rows = state.audit.filter(a => {
+      if (!q) return true;
+      return (a.action || "").toLowerCase().includes(q) ||
+        (a.detail || "").toLowerCase().includes(q) ||
+        (a.entityType || "").toLowerCase().includes(q) ||
+        (a.board || "").toLowerCase().includes(q);
+    }).slice(0, 200);
+    return rows.map(a => `
+      <tr>
+        <td style="font-size:0.76rem;color:var(--text-dim)">${new Date(a.at).toLocaleString()}</td>
+        <td><span class="pill">${(a.board || "").toUpperCase()}</span></td>
+        <td><strong>${escapeHtml(a.action)}</strong></td>
+        <td>${escapeHtml(a.detail || "")}</td>
+        <td>${a.entityType ? `<span class="pill">${a.entityType}</span>` : "—"}</td>
+        <td>
+          ${a.entityId && a.entityType === "function" ? `<button class="btn sm" data-open-fn="${a.entityId}">Open</button>` : ""}
+          ${a.entityId && a.entityType === "heading" ? `<button class="btn sm" data-open-hd="${a.entityId}">Open</button>` : ""}
+          ${a.entityId && a.entityType === "transaction" ? `<button class="btn sm" data-open-tx="${a.entityId}">Open</button>` : ""}
+        </td>
+      </tr>
+    `).join("") || `<tr><td colspan="6" style="color:var(--text-dim)">No matching history</td></tr>`;
+  };
+
+  openModal(`
+    <div class="section-head">
+      <h3 class="section-title">Complete History</h3>
+      <button class="btn sm" id="fh-close">✕</button>
+    </div>
+    <div style="display:flex;gap:8px;margin-bottom:10px;flex-wrap:wrap">
+      <input type="search" id="fh-search" placeholder="Search action, detail, entity…" value="${escapeHtml(filter)}" style="flex:1;min-width:180px">
+      <button class="btn sm" id="fh-refresh">Search</button>
+    </div>
+    <div class="table-wrap" style="max-height:420px;overflow:auto">
+      <table>
+        <thead><tr><th>Time</th><th>Board</th><th>Action</th><th>Detail</th><th>Entity</th><th></th></tr></thead>
+        <tbody id="fh-body">${renderList()}</tbody>
+      </table>
+    </div>
+  `);
+
+  const refresh = () => {
+    filter = document.getElementById("fh-search").value;
+    document.getElementById("fh-body").innerHTML = renderList();
+    bindOpenButtons();
+  };
+  const bindOpenButtons = () => {
+    document.querySelectorAll("[data-open-fn]").forEach(b => b.onclick = () => openFunctionDetailsModal(b.dataset.openFn));
+    document.querySelectorAll("[data-open-hd]").forEach(b => b.onclick = () => openHeadingDetailsModal(b.dataset.openHd));
+    document.querySelectorAll("[data-open-tx]").forEach(b => b.onclick = () => openTransactionHistoryModal(b.dataset.openTx));
+  };
+  document.getElementById("fh-close").onclick = closeModal;
+  document.getElementById("fh-refresh").onclick = refresh;
+  document.getElementById("fh-search").onkeydown = e => { if (e.key === "Enter") refresh(); };
+  bindOpenButtons();
 }

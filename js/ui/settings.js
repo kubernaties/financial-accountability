@@ -1,29 +1,145 @@
 /**
- * Settings screen behaviour: GitHub connection buttons and the passphrase-protected 'clear local data'.
+ * Settings, Categories, Backup & Export View Renderer
+ * Manages academic sessions, fee/expense categories, JSON backup import/export,
+ * and CSV exports for spreadsheet reconciliation.
  */
-import {log} from "../services/logger.js";
-import {download, toast} from "../core/feedback.js";
-import {defaultState, persist, replaceState, saveLocal, state} from "../core/store.js";
-import {$} from "../core/utils.js";
-import {render} from "./shell.js";
-import * as Sync from "../services/github-sync.js";
-import {applyAuto, setAuto} from "./theme-auto.js";
-import {app} from "./shell.js";
+import { state, commit, escapeHtml, exportFullBackup, importFullBackup } from "../store.js";
+import { openGitHubSyncModal, openFunctionManagerModal, showToast } from "./modals.js";
 
-export function hasDemoData(){return ["collections","expenses","vouchers","fines","handovers","advances","custom"].some(k=>(state[k]||[]).some(x=>String(x.id).includes("-DEMO-")));}
-export function bindSettings(){
- $("#ap-save")?.addEventListener("click",()=>{
-  setAuto({mode:$("#ap-mode").value,lightFrom:$("#ap-light").value||"07:00",darkFrom:$("#ap-dark").value||"18:00",daySkin:$("#ap-dayskin").value,nightSkin:$("#ap-nightskin").value});
-  applyAuto(state,saveLocal);app();toast("Colour settings saved on this device");
- });
- $("#connect-cloud").onclick=async()=>{try{await Sync.connect({repo:$("#sync-repo").value.trim(),branch:$("#sync-branch").value.trim(),token:$("#sync-token").value.trim(),passphrase:$("#sync-pass").value,encrypt:$("#sync-encrypt").checked,remember:$("#sync-remember").checked});render();}catch(e){toast(e.message);}};
- $("#sync-now").onclick=()=>Sync.syncNow();
- $("#export-connection").onclick=()=>{try{download("connection.json",Sync.exportConnection(),"application/json");toast("Upload connection.json to the main folder of your website repo");}catch(e){toast(e.message);}};
- $("#disconnect-cloud").onclick=()=>{if(confirm("Disconnect GitHub on this device? Your cloud data stays in GitHub; the saved token is removed from this browser.")){Sync.disconnect();render();}};
- $("#export-all").onclick=()=>download("financial-backup.json",JSON.stringify(state,null,2),"application/json");
- $("#clear-data").onclick=async()=>{
-  if(!await Sync.confirmPassphrase("Type your passphrase to clear THIS DEVICE's local data. Cloud data on GitHub is not deleted."))return toast("Not cleared: passphrase was not confirmed");
-  download("financial-backup-before-clear.json",JSON.stringify(state,null,2),"application/json");
-  log("security","Local financial data cleared on this device (passphrase confirmed)",{level:"warn"});Sync.disconnect();replaceState(defaultState());localStorage.removeItem("fa-state");persist("Local data cleared (passphrase confirmed)");render();toast("Local data cleared");
- };
+const esc = escapeHtml;
+
+/** Renders the Settings & Data Management tab. */
+export function renderSettings(container) {
+  const board = state.activeBoard;
+  const cats = state.feeCategories[board] || [];
+
+  container.innerHTML = `
+    <div class="split-2">
+      <div class="section-box">
+        <div class="section-head">
+          <h3 class="section-title">Academic Sessions</h3>
+        </div>
+        <form id="set-add-sess" style="display:flex;gap:8px;margin-bottom:10px">
+          <input type="text" name="session" required placeholder="e.g. 2026-2027" style="flex:1">
+          <button class="btn primary" type="submit">+ Add</button>
+        </form>
+        <div style="display:flex;flex-wrap:wrap;gap:6px">
+          ${state.sessions.map(s => `
+            <span class="badge income" style="padding:5px 10px;gap:6px">
+              ${esc(s)}
+              <button type="button" data-del-sess="${esc(s)}" style="background:none;border:none;color:inherit;cursor:pointer;font-weight:700">×</button>
+            </span>
+          `).join("")}
+        </div>
+      </div>
+
+      <div class="section-box">
+        <div class="section-head">
+          <h3 class="section-title">${board === "fine" ? "Fine" : "Main"} Collection Categories</h3>
+        </div>
+        <form id="set-add-cat" style="display:flex;gap:8px;margin-bottom:10px">
+          <input type="text" name="cat" required placeholder="New category name" style="flex:1">
+          <button class="btn primary" type="submit">+ Add</button>
+        </form>
+        <div style="display:flex;flex-wrap:wrap;gap:6px">
+          ${cats.map(c => `
+            <span class="badge principal" style="padding:5px 10px;gap:6px">
+              ${esc(c)}
+              <button type="button" data-del-cat="${esc(c)}" style="background:none;border:none;color:inherit;cursor:pointer;font-weight:700">×</button>
+            </span>
+          `).join("")}
+        </div>
+      </div>
+    </div>
+
+    <div class="section-box">
+      <div class="section-head">
+        <h3 class="section-title">Backup, Export & Cloud Sync</h3>
+      </div>
+      <div style="display:flex;flex-wrap:wrap;gap:10px;align-items:center">
+        <button class="btn primary" id="set-gh">☁ Configure GitHub Cloud Sync</button>
+        <button class="btn" id="set-fns">⚙ Manage Functions & Headings</button>
+        <button class="btn" id="set-exp-json">⬇ Download Full JSON Backup</button>
+        <button class="btn" id="set-exp-csv">⬇ Export ${board.toUpperCase()} Ledger CSV</button>
+        <label class="btn" style="cursor:pointer">
+          ⬆ Restore JSON Backup
+          <input type="file" id="set-imp-json" accept="application/json" style="display:none">
+        </label>
+      </div>
+    </div>
+  `;
+
+  document.getElementById("set-add-sess").onsubmit = e => {
+    e.preventDefault();
+    const val = new FormData(e.target).get("session").trim();
+    if (val && !state.sessions.includes(val)) {
+      state.sessions.push(val);
+      commit("Added session", val, board);
+      renderSettings(container);
+    }
+  };
+  container.querySelectorAll("[data-del-sess]").forEach(b => {
+    b.onclick = () => {
+      state.sessions = state.sessions.filter(s => s !== b.dataset.delSess);
+      commit("Removed session", b.dataset.delSess, board);
+      renderSettings(container);
+    };
+  });
+
+  document.getElementById("set-add-cat").onsubmit = e => {
+    e.preventDefault();
+    const val = new FormData(e.target).get("cat").trim();
+    if (val && !cats.includes(val)) {
+      cats.push(val);
+      commit("Added category", val, board);
+      renderSettings(container);
+    }
+  };
+  container.querySelectorAll("[data-del-cat]").forEach(b => {
+    b.onclick = () => {
+      state.feeCategories[board] = cats.filter(c => c !== b.dataset.delCat);
+      commit("Removed category", b.dataset.delCat, board);
+      renderSettings(container);
+    };
+  });
+
+  document.getElementById("set-gh").onclick = () => openGitHubSyncModal();
+  document.getElementById("set-fns").onclick = () => openFunctionManagerModal(board);
+
+  document.getElementById("set-exp-json").onclick = () => {
+    const blob = new Blob([exportFullBackup()], { type: "application/json" });
+    const a = document.createElement("a");
+    a.href = URL.createObjectURL(blob);
+    a.download = `accountability-backup-${new Date().toISOString().slice(0, 10)}.json`;
+    a.click();
+    showToast("JSON backup downloaded");
+  };
+
+  document.getElementById("set-exp-csv").onclick = () => {
+    const rows = state.entries.filter(e => e.board === board && !e.deletedAt);
+    const header = ["Date", "Type", "Category", "Channel", "Session", "Event", "Amount", "Note"];
+    const csv = [header.join(","), ...rows.map(r =>
+      [r.date, r.type, r.category, r.channel, r.session, r.event, r.amount, r.note]
+        .map(v => `"${String(v ?? "").replaceAll('"', '""')}"`).join(",")
+    )].join("\n");
+    const blob = new Blob([csv], { type: "text/csv;charset=utf-8" });
+    const a = document.createElement("a");
+    a.href = URL.createObjectURL(blob);
+    a.download = `${board}-ledger-${new Date().toISOString().slice(0, 10)}.csv`;
+    a.click();
+    showToast("CSV exported");
+  };
+
+  document.getElementById("set-imp-json").onchange = async e => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    try {
+      const txt = await file.text();
+      importFullBackup(txt);
+      showToast("Backup restored successfully!");
+      window.dispatchEvent(new Event("fas-render"));
+    } catch (err) {
+      showToast(err.message, "error");
+    }
+  };
 }

@@ -1,3 +1,8 @@
+/**
+ * Low-Level GitHub Contents REST API Wrapper
+ * Handles authenticated GET/PUT file operations against `api.github.com`,
+ * including large-blob fallback (>1MB files) and optimistic SHA conflict detection (HTTP 409/422).
+ */
 import { b64, decode, encode, unb64 } from "./crypto.js";
 
 let ctx = () => ({ repo: "", branch: "main", token: null });

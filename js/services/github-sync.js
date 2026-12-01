@@ -1,3 +1,8 @@
+/**
+ * Bidirectional GitHub Cloud Sync & Encrypted Vault Coordinator
+ * Manages debounced auto-push, pull-and-merge conflict resolution, daily automated
+ * repository backups (`backups/studio-YYYY-MM-DD.json`), and portable `connection.json` profiles.
+ */
 import { getPassphrase, open, rnd, seal, setPassphrase } from "./crypto.js";
 import { configure, fail, getFile, gh, putFile } from "./github-api.js";
 

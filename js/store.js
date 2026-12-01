@@ -614,3 +614,41 @@ export function allFunctions(board = state.activeBoard) {
 export function activeHeadings(board = state.activeBoard) {
   return (state.headings || []).filter(h => h.board === board && !h.deletedAt);
 }
+
+/** Returns all headings (including soft-deleted/archived) for a board. */
+export function allHeadings(board = state.activeBoard) {
+  return (state.headings || []).filter(h => h.board === board);
+}
+
+/** Serializes the full application database (Main + Fine boards, settings, history) as formatted JSON. */
+export function exportFullBackup() {
+  return JSON.stringify({
+    fasBackup: 1,
+    exportedAt: new Date().toISOString(),
+    state
+  }, null, 2);
+}
+
+/** Validates a JSON backup, downloads a safety snapshot of current local data first, and restores state. */
+export function importFullBackup(rawJson) {
+  let parsed;
+  try {
+    parsed = JSON.parse(rawJson);
+  } catch {
+    throw new Error("Invalid JSON backup file.");
+  }
+  const incoming = parsed?.state && typeof parsed.state === "object" ? parsed.state : parsed;
+  if (!incoming || !Array.isArray(incoming.entries) || !Array.isArray(incoming.functions)) {
+    throw new Error("Backup file is missing required ledger tables (entries/functions).");
+  }
+
+  try {
+    const blob = new Blob([exportFullBackup()], { type: "application/json" });
+    const a = document.createElement("a");
+    a.href = URL.createObjectURL(blob);
+    a.download = `pre-restore-safety-backup-${new Date().toISOString().slice(0, 10)}.json`;
+    a.click();
+  } catch {}
+
+  replaceAllState(incoming);
+}

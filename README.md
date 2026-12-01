@@ -74,10 +74,11 @@ Main and Fine collections are fully separate: separate entries, balances, cards,
 This repository uses a **strictly modular, zero-build ES Module architecture** (no bundler required; runs directly on GitHub Pages or any static server). Every file has a single, well-defined responsibility:
 
 ```text
-financial-accountability-main/
+financial-accountability/
+├── .nojekyll                   # Prevents Jekyll processing on GitHub Pages
 ├── index.html                  # App shell: mounts #app, #modal-root, #toast-root, #xmas-layer; loads CSS + js/app.js
 ├── manifest.json               # PWA web app manifest (app name, theme colors, SVG icon reference)
-├── service-worker.js           # Network-first offline PWA service worker (caches all CSS/JS modules)
+├── service-worker.js           # Network-first offline PWA service worker (caches all CSS/JS modules, v7)
 ├── README.md                   # User guide, deployment steps, folder tree map, and architecture rules
 ├── AGENTS.md                   # Mandatory rules for AI coding assistants working on this repository
 ├── icons/
@@ -97,7 +98,7 @@ financial-accountability-main/
     │   ├── github-api.js       # Authenticated GitHub REST API client (getFile, putFile, blob fallback, SHA conflicts)
     │   └── github-sync.js      # Bidirectional cloud sync state machine, encrypted token vault, daily backups
     └── ui/
-        ├── dashboard.js        # Main dashboard shell, top bar, board switcher, event delegation router
+        ├── dashboard.js        # App shell, top bar, board switcher, view router & KPI card dashboard renderer
         ├── ledger.js           # Transaction ledger table, filters, search, inline status/settlement actions
         ├── analytics.js        # "Where the money stands" breakdown, event/holder summaries, reconciliation panel
         ├── archive.js          # Closing cycles history, archived snapshots, soft-deleted item recovery view

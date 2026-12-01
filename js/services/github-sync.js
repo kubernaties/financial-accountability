@@ -276,3 +276,31 @@ export async function autoStart() {
     }
   }
 }
+
+/** Verifies repository reachability and write permission before saving connection settings. */
+export async function testConnection({ repo, token: testToken }) {
+  if (!/^[\w.-]+\/[\w.-]+$/.test((repo || "").trim())) {
+    throw new Error("Repository must look like username/repo-name");
+  }
+  const activeToken = (testToken || "").trim() || token;
+  if (!activeToken) throw new Error("Paste your GitHub Personal Access Token");
+
+  const res = await fetch(`https://api.github.com/repos/${repo.trim()}`, {
+    cache: "no-store",
+    headers: {
+      Authorization: "Bearer " + activeToken,
+      Accept: "application/vnd.github+json",
+      "X-GitHub-Api-Version": "2022-11-28"
+    }
+  });
+  if (!res.ok) throw await fail(res);
+  const repoInfo = await res.json();
+  if (repoInfo.permissions && !repoInfo.permissions.push) {
+    throw new Error("Token has read-only access. Enable Contents: Read & Write.");
+  }
+  return {
+    fullName: repoInfo.full_name,
+    private: !!repoInfo.private,
+    defaultBranch: repoInfo.default_branch || "main"
+  };
+}

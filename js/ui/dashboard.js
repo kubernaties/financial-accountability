@@ -8,6 +8,88 @@ import { state, commit, escapeHtml } from "../store.js";
 import { computeBoardMetrics, computeReconciliation, evaluateFormula, interpolateSubtitle, fmtMoney, changeStatus } from "../engine.js";
 import { openFormulaCardModal, openEntryModal, openCloseAccountabilityModal, openReturnModal, openFunctionManagerModal, openFunctionDetailsModal, showToast } from "./modals.js";
 
+import { renderLedger } from "./ledger.js";
+import { renderAnalytics } from "./analytics.js";
+import { renderArchive } from "./archive.js";
+import { renderSettings } from "./settings.js";
+import { openGitHubSyncModal } from "./modals.js";
+import * as Sync from "../services/github-sync.js";
+import { getXmasStats, toggleXmasMode } from "../christmas-game.js";
+
+let activeTab = "dashboard";
+
+/** Renders the complete top-level application shell into #app and mounts the active tab view. */
+export function renderApp() {
+  const root = document.getElementById("app");
+  if (!root) return;
+  const board = state.activeBoard === "fine" ? "fine" : "main";
+  const syncInfo = Sync.info();
+  const xmas = getXmasStats();
+
+  root.innerHTML = `
+    <div class="shell">
+      <header class="topbar">
+        <div class="brand">
+          <span class="brand-badge">FAS</span>
+          <span>Financial Accountability Studio</span>
+        </div>
+
+        <div class="board-switch" role="tablist" aria-label="Accountability Boards">
+          <button type="button" class="board-tab ${board === "main" ? "active" : ""}" data-board="main">Main Board</button>
+          <button type="button" class="board-tab ${board === "fine" ? "active" : ""}" data-board="fine">Fine Board</button>
+        </div>
+
+        <div class="toolbar">
+          <button type="button" class="btn sm ${syncInfo.connected ? "emerald" : syncInfo.hasVault ? "amber" : ""}" id="top-sync-btn">
+            ☁ ${esc(syncInfo.label)}
+          </button>
+          <button type="button" class="btn sm ${xmas.active ? "active" : ""}" id="btn-xmas-toggle" title="Toggle festive snowfall mini-game">
+            🎄 <span id="xmas-score-val">${xmas.score.toLocaleString()}</span>
+          </button>
+        </div>
+      </header>
+
+      <nav class="subnav">
+        <div class="view-tabs">
+          <button type="button" class="view-tab ${activeTab === "dashboard" ? "active" : ""}" data-tab="dashboard">Dashboard</button>
+          <button type="button" class="view-tab ${activeTab === "ledger" ? "active" : ""}" data-tab="ledger">Ledger</button>
+          <button type="button" class="view-tab ${activeTab === "analytics" ? "active" : ""}" data-tab="analytics">Analytics &amp; Breakdown</button>
+          <button type="button" class="view-tab ${activeTab === "archive" ? "active" : ""}" data-tab="archive">Closed Cycles &amp; Audit</button>
+          <button type="button" class="view-tab ${activeTab === "settings" ? "active" : ""}" data-tab="settings">Settings &amp; Backup</button>
+        </div>
+      </nav>
+
+      <main id="view-root"></main>
+    </div>
+  `;
+
+  root.querySelectorAll(".board-tab").forEach(btn => {
+    btn.onclick = () => {
+      if (state.activeBoard === btn.dataset.board) return;
+      state.activeBoard = btn.dataset.board;
+      commit("", "", state.activeBoard);
+      renderApp();
+    };
+  });
+
+  root.querySelectorAll(".view-tab").forEach(btn => {
+    btn.onclick = () => {
+      activeTab = btn.dataset.tab;
+      renderApp();
+    };
+  });
+
+  document.getElementById("top-sync-btn").onclick = () => openGitHubSyncModal();
+  document.getElementById("btn-xmas-toggle").onclick = () => toggleXmasMode();
+
+  const viewRoot = document.getElementById("view-root");
+  if (activeTab === "ledger") renderLedger(viewRoot);
+  else if (activeTab === "analytics") renderAnalytics(viewRoot);
+  else if (activeTab === "archive") renderArchive(viewRoot);
+  else if (activeTab === "settings") renderSettings(viewRoot);
+  else renderDashboard(viewRoot);
+}
+
 const esc = escapeHtml;
 
 /** Renders the entire Dashboard view for the active board into `container`. */

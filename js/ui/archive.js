@@ -11,7 +11,7 @@ const esc = escapeHtml;
 export function renderArchive(container) {
   const board = state.activeBoard;
   const closings = (state.closings || []).filter(c => c.board === board);
-  const logs = (state.auditLog || []).filter(l => !l.board || l.board === board).slice(0, 40);
+  const logs = (state.audit || []).filter(l => !l.board || l.board === board).slice(0, 40);
 
   container.innerHTML = `
     <div class="section-box">

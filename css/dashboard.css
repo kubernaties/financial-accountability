@@ -1,5 +1,6 @@
 /**
- * Option 3: Sleek Dark Analytics Dashboard Layout (Zero Permanent Edit Clutter)
+ * Option 3: Sleek Dark Analytics & Trend Dashboard Layout
+ * Clean read-only surface by default; drag, resize, edit, and hide controls appear only when Customize Layout mode is toggled on.
  */
 .quick-bar {
   display: flex;
@@ -13,10 +14,10 @@
   align-items: center;
 }
 
-/* Option 3 Hero Split: Trend Chart Left + Account Summary Right */
+/* Option 3 Hero Split: Large Interactive Trend Chart Left + Docked Account Summary Right */
 .analytics-hero-grid {
   display: grid;
-  grid-template-columns: 1.6fr 1fr;
+  grid-template-columns: 1.65fr 1fr;
   gap: 16px;
   margin-bottom: 18px;
 }
@@ -25,22 +26,88 @@
   background: var(--surface);
   border: 1px solid var(--border);
   border-radius: var(--radius);
-  padding: 16px 18px;
+  padding: 18px 20px;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  position: relative;
+  overflow: hidden;
+}
+
+.trend-chart-box::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  background: radial-gradient(circle at 18% 12%, rgba(56, 189, 248, 0.08), transparent 55%);
+}
+
+.trend-svg-stage {
+  width: 100%;
+  height: 185px;
+  margin-top: 8px;
+  position: relative;
+}
+
+.trend-svg-stage svg {
+  width: 100%;
+  height: 100%;
+  overflow: visible;
+}
+
+.trend-legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 14px;
+  font-size: 0.77rem;
+  color: var(--text-soft);
+}
+
+.trend-legend span {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.docked-accounts-box {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  padding: 18px 20px;
   display: flex;
   flex-direction: column;
   justify-content: space-between;
 }
 
-.trend-bars-stage {
-  display: grid;
-  grid-template-columns: repeat(6, 1fr);
+.account-tile {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  padding: 11px 13px;
+  background: var(--surface-soft);
+  border: 1px solid var(--border-subtle);
+  border-radius: 11px;
+  margin-bottom: 9px;
+}
+.account-tile:last-child { margin-bottom: 0; }
+
+/* Edit Mode Banner */
+.layout-edit-banner {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: center;
   gap: 10px;
-  align-items: end;
-  height: 155px;
-  padding: 12px 4px 6px;
-  border-bottom: 1px solid var(--border-subtle);
+  padding: 10px 15px;
+  border-radius: 12px;
+  margin-bottom: 16px;
+  background: rgba(56, 189, 248, 0.1);
+  border: 1px dashed rgba(56, 189, 248, 0.45);
+  color: #bae6fd;
+  font-size: 0.83rem;
 }
 
+/* KPI Grid */
 .kpi-grid {
   display: grid;
   grid-template-columns: repeat(12, 1fr);
@@ -58,12 +125,27 @@
   display: flex;
   flex-direction: column;
   justify-content: space-between;
-  transition: background 0.15s, border-color 0.15s;
+  transition: background 0.15s, border-color 0.15s, box-shadow 0.15s;
 }
 .kpi-card:hover {
   background: var(--surface-hover);
   border-color: #2f364a;
 }
+
+/* In normal mode, cards cannot be dragged and edit/resize controls are completely absent */
+.kpi-grid:not(.edit-mode) .kpi-card {
+  cursor: default;
+}
+
+/* When Customize Layout button is active */
+.kpi-grid.edit-mode .kpi-card {
+  border-style: dashed;
+  border-color: rgba(56, 189, 248, 0.42);
+  cursor: grab;
+  box-shadow: inset 0 0 0 1px rgba(56, 189, 248, 0.08);
+}
+.kpi-grid.edit-mode .kpi-card:active { cursor: grabbing; }
+.kpi-grid.edit-mode .kpi-card.dragging { opacity: 0.45; }
 
 .kpi-head {
   display: flex;
@@ -95,14 +177,11 @@
 .dot.rose { background: var(--rose); }
 .dot.amber { background: var(--amber); }
 
-/* Clean Option 3: No permanent customize buttons on cards; subtle Details link only if bound */
 .kpi-tools {
-  opacity: 0;
-  transition: opacity 0.15s;
   display: flex;
+  align-items: center;
   gap: 4px;
 }
-.kpi-card:hover .kpi-tools { opacity: 1; }
 
 .icon-btn {
   background: var(--surface-soft);

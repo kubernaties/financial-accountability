@@ -1,22 +1,24 @@
 /**
- * Dashboard View Renderer
- * Renders the top KPI card grid (with drag-and-drop reordering, resize/edit/hide controls),
- * quick action buttons, channel balances, pending returns & held money tracker,
- * and reconciliation banner for the active board.
+ * Option 3: Dark Analytics & Trend Dashboard Renderer
+ * Features an interactive 6-month cashflow trend chart & docked account cards right on the home screen,
+ * with card resize, edit, hide, and drag-and-drop reordering gated behind an explicit "Customize Layout" toggle button.
  */
 import { state, commit, escapeHtml } from "../store.js";
-import { computeBoardMetrics, computeReconciliation, evaluateFormula, interpolateSubtitle, fmtMoney, changeStatus } from "../engine.js";
+import { computeBoardMetrics, computeMonthlyHistory, computeReconciliation, evaluateFormula, interpolateSubtitle, fmtMoney, changeStatus } from "../engine.js";
 import { openFormulaCardModal, openEntryModal, openCloseAccountabilityModal, openReturnModal, openFunctionManagerModal, openFunctionDetailsModal, showToast } from "./modals.js";
 
 import { renderLedger } from "./ledger.js";
 import { renderAnalytics } from "./analytics.js";
 import { renderArchive } from "./archive.js";
 import { renderSettings } from "./settings.js";
+import { renderPersonalDashboard } from "./personal-expense.js";
+import { renderHoldingPoolsDashboard } from "./holding-pools.js";
 import { openGitHubSyncModal } from "./modals.js";
 import * as Sync from "../services/github-sync.js";
 import { getXmasStats, toggleXmasMode } from "../christmas-game.js";
 
 let activeTab = "dashboard";
+let layoutEditMode = false;
 
 /** Renders the complete top-level application shell into #app and mounts the active tab view. */
 export function renderApp() {
@@ -40,10 +42,13 @@ export function renderApp() {
         </div>
 
         <div class="toolbar">
+          <button type="button" class="btn sm ${layoutEditMode ? "sky" : ""}" id="top-layout-edit-btn" title="Enable or lock card resize, edit, hide, and drag reordering">
+            ${layoutEditMode ? "✔ Done Editing Layout" : "✎ Customize Layout"}
+          </button>
           <button type="button" class="btn sm ${syncInfo.connected ? "emerald" : syncInfo.hasVault ? "amber" : ""}" id="top-sync-btn">
             ☁ ${esc(syncInfo.label)}
           </button>
-          <button type="button" class="btn sm ${xmas.active ? "active" : ""}" id="btn-xmas-toggle" title="Toggle festive snowfall mini-game">
+          <button type="button" class="btn sm ${xmas.active ? "active" : ""}" id="btn-xmas-toggle" title="Toggle Christmas snowfall mini-game">
             🎄 <span id="xmas-score-val">${xmas.score.toLocaleString()}</span>
           </button>
         </div>
@@ -55,6 +60,8 @@ export function renderApp() {
           <button type="button" class="view-tab ${activeTab === "ledger" ? "active" : ""}" data-tab="ledger">Ledger</button>
           <button type="button" class="view-tab ${activeTab === "analytics" ? "active" : ""}" data-tab="analytics">Analytics &amp; Breakdown</button>
           <button type="button" class="view-tab ${activeTab === "archive" ? "active" : ""}" data-tab="archive">Closed Cycles &amp; Audit</button>
+          <button type="button" class="view-tab ${activeTab === "personal" ? "active" : ""}" data-tab="personal" style="${activeTab === "personal" ? "border-color:rgba(56,189,248,0.45);color:#7dd3fc" : ""}">💳 Personal Expenses</button>
+          <button type="button" class="view-tab ${activeTab === "holding" ? "active" : ""}" data-tab="holding" style="${activeTab === "holding" ? "border-color:rgba(167,139,250,0.45);color:#c4b5fd" : ""}">🧳 Temp Holding Pools</button>
           <button type="button" class="view-tab ${activeTab === "settings" ? "active" : ""}" data-tab="settings">Settings &amp; Backup</button>
         </div>
       </nav>
@@ -79,6 +86,11 @@ export function renderApp() {
     };
   });
 
+  document.getElementById("top-layout-edit-btn").onclick = () => {
+    layoutEditMode = !layoutEditMode;
+    if (activeTab !== "dashboard") activeTab = "dashboard";
+    renderApp();
+  };
   document.getElementById("top-sync-btn").onclick = () => openGitHubSyncModal();
   document.getElementById("btn-xmas-toggle").onclick = () => toggleXmasMode();
 
@@ -86,17 +98,104 @@ export function renderApp() {
   if (activeTab === "ledger") renderLedger(viewRoot);
   else if (activeTab === "analytics") renderAnalytics(viewRoot);
   else if (activeTab === "archive") renderArchive(viewRoot);
+  else if (activeTab === "personal") renderPersonalDashboard(viewRoot);
+  else if (activeTab === "holding") renderHoldingPoolsDashboard(viewRoot);
   else if (activeTab === "settings") renderSettings(viewRoot);
   else renderDashboard(viewRoot);
 }
 
 const esc = escapeHtml;
 
+/** Builds an interactive SVG smooth trend line chart for the Option 3 Analytics Hero. */
+function buildTrendSvg(months) {
+  const w = 640;
+  const h = 165;
+  const padL = 16;
+  const padR = 16;
+  const padT = 14;
+  const padB = 26;
+  const plotW = w - padL - padR;
+  const plotH = h - padT - padB;
+
+  const maxVal = Math.max(1, ...months.flatMap(m => [m.collection, m.expenses, m.handedOver]));
+  const stepX = months.length > 1 ? plotW / (months.length - 1) : plotW;
+
+  const pointsFor = key => months.map((m, i) => {
+    const x = padL + i * stepX;
+    const y = padT + plotH - ((Number(m[key]) || 0) / maxVal) * plotH;
+    return { x, y, val: Number(m[key]) || 0, label: m.label };
+  });
+
+  const smoothPath = pts => {
+    if (!pts.length) return "";
+    if (pts.length === 1) return `M ${pts[0].x} ${pts[0].y}`;
+    let d = `M ${pts[0].x.toFixed(1)} ${pts[0].y.toFixed(1)}`;
+    for (let i = 0; i < pts.length - 1; i++) {
+      const p0 = pts[i];
+      const p1 = pts[i + 1];
+      const cx = ((p0.x + p1.x) / 2).toFixed(1);
+      d += ` C ${cx} ${p0.y.toFixed(1)}, ${cx} ${p1.y.toFixed(1)}, ${p1.x.toFixed(1)} ${p1.y.toFixed(1)}`;
+    }
+    return d;
+  };
+
+  const colPts = pointsFor("collection");
+  const expPts = pointsFor("expenses");
+  const priPts = pointsFor("handedOver");
+
+  const colLine = smoothPath(colPts);
+  const expLine = smoothPath(expPts);
+  const priLine = smoothPath(priPts);
+  const areaPath = `${colLine} L ${colPts[colPts.length - 1].x.toFixed(1)} ${(padT + plotH).toFixed(1)} L ${colPts[0].x.toFixed(1)} ${(padT + plotH).toFixed(1)} Z`;
+
+  const gridLines = [0, 0.5, 1].map(r => {
+    const y = (padT + plotH * r).toFixed(1);
+    return `<line x1="${padL}" y1="${y}" x2="${w - padR}" y2="${y}" stroke="rgba(255,255,255,0.06)" stroke-dasharray="4 4" />`;
+  }).join("");
+
+  const xLabels = colPts.map(p =>
+    `<text x="${p.x.toFixed(1)}" y="${h - 4}" text-anchor="middle" fill="#6f7682" font-size="11" font-weight="600">${esc(p.label)}</text>`
+  ).join("");
+
+  const colDots = colPts.map(p =>
+    `<circle cx="${p.x.toFixed(1)}" cy="${p.y.toFixed(1)}" r="4" fill="#34d399" stroke="#13161f" stroke-width="2"><title>${esc(p.label)} Collection: ${fmtMoney(p.val)}</title></circle>`
+  ).join("");
+
+  const expDots = expPts.map(p =>
+    `<circle cx="${p.x.toFixed(1)}" cy="${p.y.toFixed(1)}" r="3.5" fill="#fb7185" stroke="#13161f" stroke-width="1.5"><title>${esc(p.label)} Expenses: ${fmtMoney(p.val)}</title></circle>`
+  ).join("");
+
+  const priDots = priPts.map(p =>
+    `<circle cx="${p.x.toFixed(1)}" cy="${p.y.toFixed(1)}" r="3.5" fill="#38bdf8" stroke="#13161f" stroke-width="1.5"><title>${esc(p.label)} Handed Over: ${fmtMoney(p.val)}</title></circle>`
+  ).join("");
+
+  return `
+    <svg viewBox="0 0 ${w} ${h}" preserveAspectRatio="none" aria-label="6-Month Cashflow Trend">
+      <defs>
+        <linearGradient id="fasColArea" x1="0" y1="0" x2="0" y2="1">
+          <stop offset="0%" stop-color="#34d399" stop-opacity="0.28"/>
+          <stop offset="100%" stop-color="#34d399" stop-opacity="0.0"/>
+        </linearGradient>
+      </defs>
+      ${gridLines}
+      <path d="${areaPath}" fill="url(#fasColArea)" />
+      <path d="${priLine}" fill="none" stroke="#38bdf8" stroke-width="2" stroke-dasharray="4 3" />
+      <path d="${expLine}" fill="none" stroke="#fb7185" stroke-width="2.2" />
+      <path d="${colLine}" fill="none" stroke="#34d399" stroke-width="2.8" />
+      ${priDots}
+      ${expDots}
+      ${colDots}
+      ${xLabels}
+    </svg>
+  `;
+}
+
 /** Renders the entire Dashboard view for the active board into `container`. */
 export function renderDashboard(container) {
   const board = state.activeBoard;
   const metrics = computeBoardMetrics(board);
   const recon = computeReconciliation(board);
+  const months = computeMonthlyHistory(board, 6).reverse();
   const cards = state.boards[board].cards || [];
   const hiddenCards = cards.filter(c => c.hidden);
   const openReturns = state.entries.filter(
@@ -121,21 +220,28 @@ export function renderDashboard(container) {
     const cols = Math.min(12, Math.max(3, Number(card.cols) || 4));
     const rows = Math.min(3, Math.max(1, Number(card.rows) || 1));
 
+    const toolsHtml = layoutEditMode ? `
+      <div class="kpi-tools">
+        <button class="icon-btn" data-act="shrink" title="Narrower (-1 col)">−</button>
+        <button class="icon-btn" data-act="grow" title="Wider (+1 col)">+</button>
+        <button class="icon-btn" data-act="tall" title="Toggle height">↕</button>
+        <button class="icon-btn" data-act="edit" title="Edit card / formula">✎</button>
+        <button class="icon-btn" data-act="hide" title="Hide card">👁</button>
+      </div>
+    ` : (card.functionId ? `
+      <div class="kpi-tools">
+        <button class="icon-btn" data-act="fn-details" data-fn="${esc(card.functionId)}" title="Function details">Details</button>
+      </div>
+    ` : "");
+
     return `
-      <article class="kpi-card" draggable="true" data-card-id="${esc(card.id)}" style="grid-column: span ${cols}; grid-row: span ${rows}">
+      <article class="kpi-card" ${layoutEditMode ? 'draggable="true"' : ""} data-card-id="${esc(card.id)}" style="grid-column: span ${cols}; grid-row: span ${rows}">
         <div class="kpi-head">
           <div class="kpi-title">
             <span class="dot ${esc(card.accent || "sky")}"></span>
             <span>${esc(card.title)}</span>
           </div>
-          <div class="kpi-tools">
-            ${card.functionId ? `<button class="icon-btn" data-act="fn-details" data-fn="${esc(card.functionId)}" title="Function details">Details</button>` : ""}
-            <button class="icon-btn" data-act="shrink" title="Narrower (-1 col)">−</button>
-            <button class="icon-btn" data-act="grow" title="Wider (+1 col)">+</button>
-            <button class="icon-btn" data-act="tall" title="Toggle height">↕</button>
-            <button class="icon-btn" data-act="edit" title="Edit card / formula">✎</button>
-            <button class="icon-btn" data-act="hide" title="Hide card">👁</button>
-          </div>
+          ${toolsHtml}
         </div>
         <div class="kpi-value ${errText ? "danger" : ""}">${esc(formatted)}</div>
         <div class="kpi-sub">${esc(sub)}</div>
@@ -156,55 +262,101 @@ export function renderDashboard(container) {
       <button class="btn" data-quick="change" data-target="hold">+ Give Out / Advance</button>
       <button class="btn" data-quick="change" data-target="student">+ Student Change</button>
       <button class="btn" data-quick="transfer">⇄ Channel Transfer</button>
-      <button class="btn" id="btn-manage-fns">⚙ Functions & Headings</button>
-      <button class="btn" id="btn-add-card">+ Custom Card</button>
+      <button class="btn" id="btn-manage-fns">⚙ Functions &amp; Headings</button>
+      <button class="btn ${layoutEditMode ? "sky" : ""}" id="btn-toggle-edit-layout">${layoutEditMode ? "✔ Done Layout" : "✎ Edit Cards"}</button>
       <button class="btn danger" id="btn-close-acc" style="margin-left:auto">✔ Accountability Done</button>
     </div>
 
-    <div class="kpi-grid" id="kpi-grid">
+    ${layoutEditMode ? `
+      <div class="layout-edit-banner">
+        <span><strong>Layout Edit Mode Active:</strong> Drag cards to reorder, use <strong>− / +</strong> to resize width, <strong>↕</strong> for height, <strong>✎</strong> to edit formulas, or <strong>👁</strong> to hide.</span>
+        <div style="display:flex;gap:8px">
+          <button class="btn sm" id="btn-add-card">+ Add Custom Card</button>
+          <button class="btn sm primary" id="btn-exit-edit-mode">✔ Save &amp; Lock Layout</button>
+        </div>
+      </div>
+    ` : ""}
+
+    <div class="analytics-hero-grid">
+      <div class="trend-chart-box">
+        <div class="section-head" style="margin-bottom:4px">
+          <div>
+            <h3 class="section-title">Cashflow &amp; Accountability Trend (${board === "fine" ? "Fine Board" : "Main Board"})</h3>
+            <span style="font-size:0.77rem;color:var(--text-dim)">Hover points for exact monthly totals · Live 6-month velocity</span>
+          </div>
+          <div class="trend-legend">
+            <span><i class="dot emerald"></i> Collection</span>
+            <span><i class="dot rose"></i> Expenses</span>
+            <span><i class="dot sky"></i> Handed Over</span>
+          </div>
+        </div>
+        <div class="trend-svg-stage">
+          ${buildTrendSvg(months)}
+        </div>
+      </div>
+
+      <div class="docked-accounts-box">
+        <div class="section-head" style="margin-bottom:10px">
+          <h3 class="section-title">Docked Account Balances</h3>
+          <span style="font-size:0.76rem;color:var(--text-soft)">${fmtMoney(metrics.totalLiquid)} liquid</span>
+        </div>
+        <div>
+          <div class="account-tile">
+            <div>
+              <div style="font-size:0.78rem;color:var(--text-soft)">Hand Cash Drawer</div>
+              <div style="font-size:0.72rem;color:var(--text-dim)">Physical cash in hand</div>
+            </div>
+            <strong style="font-size:1.05rem;color:var(--emerald)">${fmtMoney(metrics.cashInHand)}</strong>
+          </div>
+          <div class="account-tile">
+            <div>
+              <div style="font-size:0.78rem;color:var(--text-soft)">Mobile Banking</div>
+              <div style="font-size:0.72rem;color:var(--text-dim)">bKash / Nagad wallet</div>
+            </div>
+            <strong style="font-size:1.05rem;color:var(--sky)">${fmtMoney(metrics.mobileBalance)}</strong>
+          </div>
+          <div class="account-tile">
+            <div>
+              <div style="font-size:0.78rem;color:var(--text-soft)">Bank Account</div>
+              <div style="font-size:0.72rem;color:var(--text-dim)">Deposited institutional funds</div>
+            </div>
+            <strong style="font-size:1.05rem;color:var(--violet)">${fmtMoney(metrics.bankBalance)}</strong>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <div class="kpi-grid ${layoutEditMode ? "edit-mode" : ""}" id="kpi-grid">
       ${visibleCardsHtml}
     </div>
 
-    ${(hiddenCards.length || autoHiddenCards.length) ? `
+    ${(layoutEditMode && (hiddenCards.length || autoHiddenCards.length)) ? `
       <div style="display:flex;flex-wrap:wrap;gap:6px;align-items:center;margin-bottom:14px;font-size:0.78rem;color:var(--text-soft)">
         ${hiddenCards.length ? `<span>Hidden cards:</span>${hiddenCards.map(c => `<button class="btn sm" data-unhide="${esc(c.id)}">+ Show "${esc(c.title)}"</button>`).join("")}` : ""}
         ${autoHiddenCards.length ? `<span>Zero-value auto-hidden (${autoHiddenCards.length}): ${autoHiddenCards.map(c => esc(c.title)).join(", ")}</span>` : ""}
       </div>
     ` : ""}
 
-    <div class="split-2">
-      <div class="section-box">
-        <div class="section-head">
-          <h3 class="section-title">Channel Balances (${board === "fine" ? "Fine Board" : "Main Board"})</h3>
-          <span style="font-size:0.78rem;color:var(--text-soft)">Physical drawer breakdown</span>
-        </div>
-        <div class="channel-row"><span>Hand Cash</span><strong>${fmtMoney(metrics.cashInHand)}</strong></div>
-        <div class="channel-row"><span>Mobile Banking (bKash / Nagad)</span><strong>${fmtMoney(metrics.mobileBalance)}</strong></div>
-        <div class="channel-row"><span>Bank Account</span><strong>${fmtMoney(metrics.bankBalance)}</strong></div>
-        <div class="channel-row"><span>Total Physical / Liquid</span><strong>${fmtMoney(metrics.totalLiquid)}</strong></div>
+    <div class="section-box">
+      <div class="section-head">
+        <h3 class="section-title">Still to Get Back &amp; Pending Returns (${openReturns.length})</h3>
+        <span style="font-size:0.78rem;color:var(--text-soft)">${fmtMoney(metrics.stillToGetBack + metrics.holdingForOthers)} total open</span>
       </div>
-
-      <div class="section-box">
-        <div class="section-head">
-          <h3 class="section-title">Still to Get Back & Pending Returns (${openReturns.length})</h3>
-          <span style="font-size:0.78rem;color:var(--text-soft)">${fmtMoney(metrics.stillToGetBack + metrics.holdingForOthers)} total</span>
-        </div>
-        ${openReturns.length === 0 ? `<p style="font-size:0.83rem;color:var(--text-dim);margin:6px 0">All advances and pending change entries are settled.</p>` :
-          openReturns.slice(0, 6).map(e => {
-            const st = changeStatus(e);
-            const isHold = e.type === "held" || e.changeTarget === "hold";
-            const label = isHold ? `Held by ${e.holder || e.note || "Someone"}` : (e.changeTarget === "principal" ? "Change to Principal" : "Change to Student");
-            return `
-              <div class="channel-row">
-                <div>
-                  <strong style="font-size:0.85rem">${esc(label)}</strong>
-                  <div style="font-size:0.75rem;color:var(--text-soft)">${esc(e.date)} · ${esc(e.note || e.reason || "No note")} (Out: ${fmtMoney(st.outstanding)} / ${fmtMoney(st.amount)})</div>
-                </div>
-                <button class="btn sm primary" data-settle="${esc(e.id)}">${isHold ? "Settle" : "Return"}</button>
+      ${openReturns.length === 0 ? `<p style="font-size:0.83rem;color:var(--text-dim);margin:6px 0">All advances and pending change entries are settled.</p>` :
+        openReturns.slice(0, 6).map(e => {
+          const st = changeStatus(e);
+          const isHold = e.type === "held" || e.changeTarget === "hold";
+          const label = isHold ? `Held by ${e.holder || e.note || "Someone"}` : (e.changeTarget === "principal" ? "Change to Principal" : "Change to Student");
+          return `
+            <div class="channel-row">
+              <div>
+                <strong style="font-size:0.85rem">${esc(label)}</strong>
+                <div style="font-size:0.75rem;color:var(--text-soft)">${esc(e.date)} · ${esc(e.note || e.reason || "No note")} (Out: ${fmtMoney(st.outstanding)} / ${fmtMoney(st.amount)})</div>
               </div>
-            `;
-          }).join("")}
-      </div>
+              <button class="btn sm primary" data-settle="${esc(e.id)}">${isHold ? "Settle" : "Return"}</button>
+            </div>
+          `;
+        }).join("")}
     </div>
   `;
 
@@ -213,8 +365,20 @@ export function renderDashboard(container) {
     btn.onclick = () => openEntryModal({ presetType: btn.dataset.quick, presetChangeTarget: btn.dataset.target || "" });
   });
   document.getElementById("btn-manage-fns").onclick = () => openFunctionManagerModal(board);
-  document.getElementById("btn-add-card").onclick = () => openFormulaCardModal(null);
+  document.getElementById("btn-toggle-edit-layout").onclick = () => {
+    layoutEditMode = !layoutEditMode;
+    renderApp();
+  };
   document.getElementById("btn-close-acc").onclick = () => openCloseAccountabilityModal();
+
+  const addCardBtn = document.getElementById("btn-add-card");
+  if (addCardBtn) addCardBtn.onclick = () => openFormulaCardModal(null);
+
+  const exitEditBtn = document.getElementById("btn-exit-edit-mode");
+  if (exitEditBtn) exitEditBtn.onclick = () => {
+    layoutEditMode = false;
+    renderApp();
+  };
 
   container.querySelectorAll("[data-settle]").forEach(btn => {
     btn.onclick = () => openReturnModal(btn.dataset.settle);
@@ -230,7 +394,7 @@ export function renderDashboard(container) {
     };
   });
 
-  // Card toolbar controls & drag-and-drop ordering
+  // Card toolbar controls & drag-and-drop ordering (only active when layoutEditMode is enabled)
   let dragId = null;
   container.querySelectorAll(".kpi-card").forEach(el => {
     const id = el.dataset.cardId;
@@ -241,8 +405,12 @@ export function renderDashboard(container) {
       btn.onclick = e => {
         e.stopPropagation();
         const act = btn.dataset.act;
-        if (act === "fn-details") openFunctionDetailsModal(btn.dataset.fn, board);
-        else if (act === "shrink") { card.cols = Math.max(3, (Number(card.cols) || 4) - 1); commit("Resized card", card.title, board); renderDashboard(container); }
+        if (act === "fn-details") {
+          openFunctionDetailsModal(btn.dataset.fn, board);
+          return;
+        }
+        if (!layoutEditMode) return;
+        if (act === "shrink") { card.cols = Math.max(3, (Number(card.cols) || 4) - 1); commit("Resized card", card.title, board); renderDashboard(container); }
         else if (act === "grow") { card.cols = Math.min(12, (Number(card.cols) || 4) + 1); commit("Resized card", card.title, board); renderDashboard(container); }
         else if (act === "tall") { card.rows = ((Number(card.rows) || 1) % 3) + 1; commit("Resized card height", card.title, board); renderDashboard(container); }
         else if (act === "edit") openFormulaCardModal(card);
@@ -250,19 +418,21 @@ export function renderDashboard(container) {
       };
     });
 
-    el.addEventListener("dragstart", () => { dragId = id; el.classList.add("dragging"); });
-    el.addEventListener("dragend", () => { el.classList.remove("dragging"); });
-    el.addEventListener("dragover", e => { e.preventDefault(); });
-    el.addEventListener("drop", e => {
-      e.preventDefault();
-      if (!dragId || dragId === id) return;
-      const fromIdx = cards.findIndex(c => c.id === dragId);
-      const toIdx = cards.findIndex(c => c.id === id);
-      if (fromIdx < 0 || toIdx < 0) return;
-      const [moved] = cards.splice(fromIdx, 1);
-      cards.splice(toIdx, 0, moved);
-      commit("Reordered dashboard cards", moved.title, board);
-      renderDashboard(container);
-    });
+    if (layoutEditMode) {
+      el.addEventListener("dragstart", () => { dragId = id; el.classList.add("dragging"); });
+      el.addEventListener("dragend", () => { el.classList.remove("dragging"); });
+      el.addEventListener("dragover", e => { e.preventDefault(); });
+      el.addEventListener("drop", e => {
+        e.preventDefault();
+        if (!dragId || dragId === id) return;
+        const fromIdx = cards.findIndex(c => c.id === dragId);
+        const toIdx = cards.findIndex(c => c.id === id);
+        if (fromIdx < 0 || toIdx < 0) return;
+        const [moved] = cards.splice(fromIdx, 1);
+        cards.splice(toIdx, 0, moved);
+        commit("Reordered dashboard cards", moved.title, board);
+        renderDashboard(container);
+      });
+    }
   });
 }

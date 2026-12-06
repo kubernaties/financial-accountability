@@ -370,7 +370,9 @@ export function defaultState() {
     cashCounters: {
       main: { 1000: 0, 500: 0, 200: 0, 100: 0, 50: 0, 20: 0, 10: 0, 5: 0, 2: 0, 1: 0 },
       fine: { 1000: 0, 500: 0, 200: 0, 100: 0, 50: 0, 20: 0, 10: 0, 5: 0, 2: 0, 1: 0 }
-    }
+    },
+    personalExpenses: [],
+    holdingPools: []
   };
 }
 
@@ -445,6 +447,15 @@ function sanitize(raw) {
   };
   delete s.cashCounter;
   s.accounts = Array.isArray(raw.accounts) && raw.accounts.length ? raw.accounts : d.accounts;
+  s.personalExpenses = Array.isArray(raw.personalExpenses) ? raw.personalExpenses.map(p => ({
+    deletedAt: null,
+    ...p
+  })) : [];
+  s.holdingPools = Array.isArray(raw.holdingPools) ? raw.holdingPools.map(pool => ({
+    deletedAt: null,
+    items: Array.isArray(pool.items) ? pool.items : [],
+    ...pool
+  })) : [];
   return s;
 }
 
@@ -579,6 +590,8 @@ export function mergeRemoteState(remoteRaw) {
   state.audit = mergeById(state.audit, remote.audit).slice(0, HISTORY_LIMIT);
   state.functions = mergeById(state.functions, remote.functions);
   state.headings = mergeById(state.headings, remote.headings);
+  state.personalExpenses = mergeById(state.personalExpenses || [], remote.personalExpenses || []);
+  state.holdingPools = mergeById(state.holdingPools || [], remote.holdingPools || []);
   state.sessions = [...new Set([...remote.sessions, ...state.sessions])];
   if (!state.accounts?.length) state.accounts = remote.accounts;
   state.feeCategories.main = [...new Set([...remote.feeCategories.main, ...state.feeCategories.main])];

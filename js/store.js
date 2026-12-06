@@ -309,17 +309,22 @@ export function defaultState() {
     activeBoard: "main",
     events: [...DEFAULT_EVENTS],
     reasons: [...DEFAULT_REASONS],
-    sessions: ["2023-2024", "2024-2025", "2025-2026", "2026-2027"],
+    sessions: [
+      "2026-2027 (Current)",
+      "2025-2026 (Current)",
+      "Former / Ex-Student (Bokeya & Documents)"
+    ],
     feeCategories: {
       main: [
         "Certificate Fee",
+        "Testimonial Fee",
         "Marksheet Fee",
+        "Old Bokeya / Due Payment",
         "Monthly Tuition Fee",
         "Examination Fee",
         "Admission Fee",
         "Registration Fee",
         "IC Card Fee",
-        "Testimonial Fee",
         "Other Main Fee"
       ],
       fine: [
@@ -400,7 +405,9 @@ function sanitize(raw) {
   if (!raw || typeof raw !== "object") return d;
   const s = { ...d, ...raw };
   s.version = Math.max(Number(raw.version) || 2, 4);
-  s.sessions = Array.isArray(raw.sessions) && raw.sessions.length ? raw.sessions : d.sessions;
+  const rawSess = Array.isArray(raw.sessions) && raw.sessions.length ? raw.sessions : [];
+  const mergedSess = [...new Set([...d.sessions, ...rawSess.filter(x => !["2026-2027", "2025-2026"].includes(x))])];
+  s.sessions = mergedSess;
   s.feeCategories = {
     main: Array.isArray(raw.feeCategories?.main) && raw.feeCategories.main.length ? raw.feeCategories.main : d.feeCategories.main,
     fine: Array.isArray(raw.feeCategories?.fine) && raw.feeCategories.fine.length ? raw.feeCategories.fine : d.feeCategories.fine
@@ -449,6 +456,8 @@ function sanitize(raw) {
   s.accounts = Array.isArray(raw.accounts) && raw.accounts.length ? raw.accounts : d.accounts;
   s.personalExpenses = Array.isArray(raw.personalExpenses) ? raw.personalExpenses.map(p => ({
     deletedAt: null,
+    kind: p.kind || "expense",
+    channel: p.channel || "cash",
     ...p
   })) : [];
   s.holdingPools = Array.isArray(raw.holdingPools) ? raw.holdingPools.map(pool => ({

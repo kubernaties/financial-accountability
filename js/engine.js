@@ -402,6 +402,45 @@ export function computeMonthlyHistory(board, monthLimit = 12) {
   return allSorted.slice(0, monthLimit);
 }
 
+
+/** Aggregates daily totals for the last `days` calendar days (default 7 days) for one board. */
+export function computeWeeklyHistory(board, days = 7) {
+  const entries = state.entries.filter(e => e.board === board && !e.deletedAt && e.date);
+  const byDay = new Map();
+  const now = new Date();
+  const p = n => String(n).padStart(2, "0");
+
+  for (let i = days - 1; i >= 0; i--) {
+    const d = new Date(now.getFullYear(), now.getMonth(), now.getDate() - i);
+    const iso = `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}`;
+    const label = d.toLocaleDateString("en-US", { weekday: "short", day: "numeric" });
+    byDay.set(iso, {
+      iso,
+      label,
+      collection: 0,
+      expenses: 0,
+      handedOver: 0,
+      txCount: 0
+    });
+  }
+
+  for (const e of entries) {
+    const row = byDay.get(String(e.date).slice(0, 10));
+    if (!row) continue;
+    const amt = Number(e.amount) || 0;
+    row.txCount += 1;
+    if (e.type === "income") row.collection += amt;
+    else if (e.type === "expense") row.expenses += amt;
+    else if (e.type === "principal") row.handedOver += amt;
+    else if (e.type === "change" || e.type === "held") {
+      const st = changeStatus(e);
+      if (st.spent > 0) row.expenses += st.spent;
+    }
+  }
+
+  return [...byDay.values()];
+}
+
 /** Formats "YYYY-MM" into human-readable month label (e.g. "Dec 2026"). */
 export function formatYearMonth(ym) {
   const [y, m] = String(ym).split("-").map(Number);

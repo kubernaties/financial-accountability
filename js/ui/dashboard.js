@@ -1,10 +1,11 @@
 /**
  * Option 3: Dark Analytics & Trend Dashboard Renderer
- * Features an interactive 6-month cashflow trend chart & docked account cards right on the home screen,
- * with card resize, edit, hide, and drag-and-drop reordering gated behind an explicit "Customize Layout" toggle button.
+ * Features the 4-board top switcher (Main, Fine, Personal, Temp Holding),
+ * Weekly (7-day) & Monthly (6-month) smooth SVG velocity charts, docked account cards,
+ * universal 1-line "lighting on dark" inline quick-entry bar, and gated Customize Layout mode.
  */
-import { state, commit, escapeHtml } from "../store.js";
-import { computeBoardMetrics, computeMonthlyHistory, computeReconciliation, evaluateFormula, interpolateSubtitle, fmtMoney, changeStatus } from "../engine.js";
+import { state, commit, escapeHtml, uid, todayStr } from "../store.js";
+import { computeBoardMetrics, computeMonthlyHistory, computeWeeklyHistory, computeReconciliation, evaluateFormula, interpolateSubtitle, fmtMoney, changeStatus } from "../engine.js";
 import { openFormulaCardModal, openEntryModal, openCloseAccountabilityModal, openReturnModal, openFunctionManagerModal, openFunctionDetailsModal, showToast } from "./modals.js";
 
 import { renderLedger } from "./ledger.js";
@@ -19,14 +20,19 @@ import { getXmasStats, toggleXmasMode } from "../christmas-game.js";
 
 let activeTab = "dashboard";
 let layoutEditMode = false;
+let dashChartRange = "monthly"; // "weekly" | "monthly"
+let quickMode = "income"; // "income" | "expense" | "principal" | "hold"
 
 /** Renders the complete top-level application shell into #app and mounts the active tab view. */
 export function renderApp() {
   const root = document.getElementById("app");
   if (!root) return;
   const board = state.activeBoard === "fine" ? "fine" : "main";
+  const topMode = activeTab === "personal" ? "personal" : (activeTab === "holding" ? "holding" : board);
   const syncInfo = Sync.info();
   const xmas = getXmasStats();
+
+  const isInstitutional = topMode === "main" || topMode === "fine";
 
   root.innerHTML = `
     <div class="shell">
@@ -37,14 +43,18 @@ export function renderApp() {
         </div>
 
         <div class="board-switch" role="tablist" aria-label="Accountability Boards">
-          <button type="button" class="board-tab ${board === "main" ? "active" : ""}" data-board="main">Main Board</button>
-          <button type="button" class="board-tab ${board === "fine" ? "active" : ""}" data-board="fine">Fine Board</button>
+          <button type="button" class="board-tab ${topMode === "main" ? "active" : ""}" data-board="main">Main Board</button>
+          <button type="button" class="board-tab ${topMode === "fine" ? "active" : ""}" data-board="fine">Fine Board</button>
+          <button type="button" class="board-tab ${topMode === "personal" ? "active" : ""}" data-board="personal">💳 Personal</button>
+          <button type="button" class="board-tab ${topMode === "holding" ? "active" : ""}" data-board="holding">🧳 Temp Holding</button>
         </div>
 
         <div class="toolbar">
-          <button type="button" class="btn sm ${layoutEditMode ? "sky" : ""}" id="top-layout-edit-btn" title="Enable or lock card resize, edit, hide, and drag reordering">
-            ${layoutEditMode ? "✔ Done Editing Layout" : "✎ Customize Layout"}
-          </button>
+          ${isInstitutional ? `
+            <button type="button" class="btn sm ${layoutEditMode ? "sky" : ""}" id="top-layout-edit-btn" title="Enable or lock card resize, edit, hide, and drag reordering">
+              ${layoutEditMode ? "✔ Done Editing Layout" : "✎ Customize Layout"}
+            </button>
+          ` : ""}
           <button type="button" class="btn sm ${syncInfo.connected ? "emerald" : syncInfo.hasVault ? "amber" : ""}" id="top-sync-btn">
             ☁ ${esc(syncInfo.label)}
           </button>
@@ -60,8 +70,8 @@ export function renderApp() {
           <button type="button" class="view-tab ${activeTab === "ledger" ? "active" : ""}" data-tab="ledger">Ledger</button>
           <button type="button" class="view-tab ${activeTab === "analytics" ? "active" : ""}" data-tab="analytics">Analytics &amp; Breakdown</button>
           <button type="button" class="view-tab ${activeTab === "archive" ? "active" : ""}" data-tab="archive">Closed Cycles &amp; Audit</button>
-          <button type="button" class="view-tab ${activeTab === "personal" ? "active" : ""}" data-tab="personal" style="${activeTab === "personal" ? "border-color:rgba(56,189,248,0.45);color:#7dd3fc" : ""}">💳 Personal Expenses</button>
-          <button type="button" class="view-tab ${activeTab === "holding" ? "active" : ""}" data-tab="holding" style="${activeTab === "holding" ? "border-color:rgba(167,139,250,0.45);color:#c4b5fd" : ""}">🧳 Temp Holding Pools</button>
+          <button type="button" class="view-tab ${activeTab === "personal" ? "active" : ""}" data-tab="personal" style="${activeTab === "personal" ? "border-color:rgba(56,189,248,0.45);color:#7dd3fc" : ""}">💳 Personal Money</button>
+          <button type="button" class="view-tab ${activeTab === "holding" ? "active" : ""}" data-tab="holding" style="${activeTab === "holding" ? "border-color:rgba(167,139,250,0.45);color:#c4b5fd" : ""}">🧳 Temp Holding</button>
           <button type="button" class="view-tab ${activeTab === "settings" ? "active" : ""}" data-tab="settings">Settings &amp; Backup</button>
         </div>
       </nav>
@@ -72,8 +82,19 @@ export function renderApp() {
 
   root.querySelectorAll(".board-tab").forEach(btn => {
     btn.onclick = () => {
-      if (state.activeBoard === btn.dataset.board) return;
-      state.activeBoard = btn.dataset.board;
+      const target = btn.dataset.board;
+      if (target === "personal") {
+        activeTab = "personal";
+        renderApp();
+        return;
+      }
+      if (target === "holding") {
+        activeTab = "holding";
+        renderApp();
+        return;
+      }
+      state.activeBoard = target;
+      if (activeTab === "personal" || activeTab === "holding") activeTab = "dashboard";
       commit("", "", state.activeBoard);
       renderApp();
     };
@@ -86,11 +107,14 @@ export function renderApp() {
     };
   });
 
-  document.getElementById("top-layout-edit-btn").onclick = () => {
-    layoutEditMode = !layoutEditMode;
-    if (activeTab !== "dashboard") activeTab = "dashboard";
-    renderApp();
-  };
+  const editTopBtn = document.getElementById("top-layout-edit-btn");
+  if (editTopBtn) {
+    editTopBtn.onclick = () => {
+      layoutEditMode = !layoutEditMode;
+      if (activeTab !== "dashboard") activeTab = "dashboard";
+      renderApp();
+    };
+  }
   document.getElementById("top-sync-btn").onclick = () => openGitHubSyncModal();
   document.getElementById("btn-xmas-toggle").onclick = () => toggleXmasMode();
 
@@ -106,8 +130,8 @@ export function renderApp() {
 
 const esc = escapeHtml;
 
-/** Builds an interactive SVG smooth trend line chart for the Option 3 Analytics Hero. */
-function buildTrendSvg(months) {
+/** Builds an interactive SVG smooth trend line chart for the Option 3 Analytics Hero (Weekly or Monthly). */
+function buildTrendSvg(points) {
   const w = 640;
   const h = 165;
   const padL = 16;
@@ -117,10 +141,10 @@ function buildTrendSvg(months) {
   const plotW = w - padL - padR;
   const plotH = h - padT - padB;
 
-  const maxVal = Math.max(1, ...months.flatMap(m => [m.collection, m.expenses, m.handedOver]));
-  const stepX = months.length > 1 ? plotW / (months.length - 1) : plotW;
+  const maxVal = Math.max(1, ...points.flatMap(m => [m.collection, m.expenses, m.handedOver]));
+  const stepX = points.length > 1 ? plotW / (points.length - 1) : plotW;
 
-  const pointsFor = key => months.map((m, i) => {
+  const pointsFor = key => points.map((m, i) => {
     const x = padL + i * stepX;
     const y = padT + plotH - ((Number(m[key]) || 0) / maxVal) * plotH;
     return { x, y, val: Number(m[key]) || 0, label: m.label };
@@ -154,7 +178,7 @@ function buildTrendSvg(months) {
   }).join("");
 
   const xLabels = colPts.map(p =>
-    `<text x="${p.x.toFixed(1)}" y="${h - 4}" text-anchor="middle" fill="#6f7682" font-size="11" font-weight="600">${esc(p.label)}</text>`
+    `<text x="${p.x.toFixed(1)}" y="${h - 4}" text-anchor="middle" fill="#94a3b8" font-size="11" font-weight="600">${esc(p.label)}</text>`
   ).join("");
 
   const colDots = colPts.map(p =>
@@ -170,7 +194,7 @@ function buildTrendSvg(months) {
   ).join("");
 
   return `
-    <svg viewBox="0 0 ${w} ${h}" preserveAspectRatio="none" aria-label="6-Month Cashflow Trend">
+    <svg viewBox="0 0 ${w} ${h}" preserveAspectRatio="none" aria-label="Cashflow Trend">
       <defs>
         <linearGradient id="fasColArea" x1="0" y1="0" x2="0" y2="1">
           <stop offset="0%" stop-color="#34d399" stop-opacity="0.28"/>
@@ -192,16 +216,22 @@ function buildTrendSvg(months) {
 
 /** Renders the entire Dashboard view for the active board into `container`. */
 export function renderDashboard(container) {
-  const board = state.activeBoard;
+  const board = state.activeBoard === "fine" ? "fine" : "main";
   const metrics = computeBoardMetrics(board);
   const recon = computeReconciliation(board);
-  const months = computeMonthlyHistory(board, 6).reverse();
+  const series = dashChartRange === "weekly"
+    ? computeWeeklyHistory(board, 7)
+    : computeMonthlyHistory(board, 6).reverse();
   const cards = state.boards[board].cards || [];
   const hiddenCards = cards.filter(c => c.hidden);
   const openReturns = state.entries.filter(
     e => e.board === board && !e.closedId && !e.deletedAt && (e.type === "change" || e.type === "held") && changeStatus(e).outstanding > 0
   );
   const autoHiddenCards = [];
+
+  const feeCats = state.feeCategories?.[board] || [];
+  const expCats = state.expenseCategories || [];
+  const sessions = state.sessions || ["2026-2027 (Current)", "2025-2026 (Current)", "Former / Ex-Student (Bokeya & Documents)"];
 
   const visibleCardsHtml = cards.filter(c => !c.hidden).map(card => {
     let rawVal = 0;
@@ -249,21 +279,63 @@ export function renderDashboard(container) {
     `;
   }).join("");
 
+  const notePlaceholder =
+    quickMode === "income"
+      ? (board === "fine" ? "Student Name / Roll / Fine note..." : "Student Name / Roll (or Former student name)...")
+      : quickMode === "expense"
+        ? "Voucher detail (e.g. Printing, Tea, Stationery...)"
+        : quickMode === "principal"
+          ? "Handover note to Principal..."
+          : "Person / Teacher name holding advance...";
+
   container.innerHTML = `
     <div class="recon-banner ${recon.status}">
       <span>${recon.status === "ok" ? "✔" : "⚠"} ${esc(recon.message)}</span>
       <span style="font-size:0.78rem;opacity:0.85">Drawer: ${fmtMoney(metrics.totalLiquid)} · ${metrics.txCount} open entries</span>
     </div>
 
+    <!-- Universal 1-Line Lighting-on-Dark Quick-Entry Bar -->
+    <div class="inline-entry-strip">
+      <form id="inline-quick-form" class="inline-entry-row">
+        <select id="ie-type" class="ie-type" aria-label="Entry Type">
+          <option value="income" ${quickMode === "income" ? "selected" : ""}>+ Collection (Income)</option>
+          <option value="expense" ${quickMode === "expense" ? "selected" : ""}>− Expense / Voucher</option>
+          <option value="principal" ${quickMode === "principal" ? "selected" : ""}>⇄ Handover Principal</option>
+          <option value="hold" ${quickMode === "hold" ? "selected" : ""}>⏳ Give Out / Advance</option>
+        </select>
+
+        <input type="number" step="0.01" min="0.01" id="ie-amt" class="ie-amt" placeholder="Amount (৳)" required autocomplete="off">
+        <input type="text" id="ie-note" class="ie-note" placeholder="${esc(notePlaceholder)}" autocomplete="off">
+
+        ${quickMode === "income" ? `
+          <select id="ie-sess" class="ie-sess" aria-label="Academic Session">
+            ${sessions.map(s => `<option value="${esc(s)}">${esc(s)}</option>`).join("")}
+          </select>
+          <select id="ie-cat" class="ie-cat" aria-label="Fee Category">
+            ${feeCats.map(c => `<option value="${esc(c)}">${esc(c)}</option>`).join("")}
+          </select>
+        ` : quickMode === "expense" ? `
+          <select id="ie-cat" class="ie-cat" aria-label="Expense Category">
+            ${expCats.map(c => `<option value="${esc(c)}">${esc(c)}</option>`).join("")}
+          </select>
+        ` : ""}
+
+        <select id="ie-ch" class="ie-ch" aria-label="Payment Channel">
+          <option value="cash">Hand Cash</option>
+          <option value="mobile">Mobile (bKash/Nagad)</option>
+          <option value="bank">Bank Account</option>
+        </select>
+
+        <button type="submit" class="btn primary" style="white-space:nowrap">+ Save</button>
+        <button type="button" class="btn sm" id="btn-more-entry" title="Open full modal with Event, Voucher No., or Student Change">More…</button>
+      </form>
+    </div>
+
     <div class="quick-bar">
-      <button class="btn primary" data-quick="income">+ Receive Collection</button>
-      <button class="btn" data-quick="expense">+ Record Expense</button>
-      <button class="btn" data-quick="principal">+ Handover to Principal</button>
-      <button class="btn" data-quick="change" data-target="hold">+ Give Out / Advance</button>
       <button class="btn" data-quick="change" data-target="student">+ Student Change</button>
       <button class="btn" data-quick="transfer">⇄ Channel Transfer</button>
       <button class="btn" id="btn-manage-fns">⚙ Functions &amp; Headings</button>
-      <button class="btn ${layoutEditMode ? "sky" : ""}" id="btn-toggle-edit-layout">${layoutEditMode ? "✔ Done Layout" : "✎ Edit Cards"}</button>
+      <button class="btn ${layoutEditMode ? "sky" : ""}" id="btn-toggle-edit-layout">${layoutEditMode ? "✔ Done Layout" : "✎ Customize Layout"}</button>
       <button class="btn danger" id="btn-close-acc" style="margin-left:auto">✔ Accountability Done</button>
     </div>
 
@@ -281,17 +353,23 @@ export function renderDashboard(container) {
       <div class="trend-chart-box">
         <div class="section-head" style="margin-bottom:4px">
           <div>
-            <h3 class="section-title">Cashflow &amp; Accountability Trend (${board === "fine" ? "Fine Board" : "Main Board"})</h3>
-            <span style="font-size:0.77rem;color:var(--text-dim)">Hover points for exact monthly totals · Live 6-month velocity</span>
+            <h3 class="section-title">Cashflow Velocity (${board === "fine" ? "Fine Board" : "Main Board"})</h3>
+            <span style="font-size:0.77rem;color:var(--text-soft)">${dashChartRange === "weekly" ? "Last 7 days daily summary" : "Live 6-month summary"} · Hover points for totals</span>
           </div>
-          <div class="trend-legend">
-            <span><i class="dot emerald"></i> Collection</span>
-            <span><i class="dot rose"></i> Expenses</span>
-            <span><i class="dot sky"></i> Handed Over</span>
+          <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap">
+            <div class="trend-legend">
+              <span><i class="dot emerald"></i> Collection</span>
+              <span><i class="dot rose"></i> Expenses</span>
+              <span><i class="dot sky"></i> Handed Over</span>
+            </div>
+            <div class="seg-toggle">
+              <button type="button" class="${dashChartRange === "weekly" ? "active" : ""}" data-dash-range="weekly">Weekly</button>
+              <button type="button" class="${dashChartRange === "monthly" ? "active" : ""}" data-dash-range="monthly">Monthly</button>
+            </div>
           </div>
         </div>
         <div class="trend-svg-stage">
-          ${buildTrendSvg(months)}
+          ${buildTrendSvg(series)}
         </div>
       </div>
 
@@ -359,6 +437,95 @@ export function renderDashboard(container) {
         }).join("")}
     </div>
   `;
+
+  // Inline quick-entry handlers
+  const typeSel = document.getElementById("ie-type");
+  typeSel.onchange = () => {
+    quickMode = typeSel.value;
+    renderDashboard(container);
+    setTimeout(() => document.getElementById("ie-amt")?.focus(), 15);
+  };
+
+  const sessSel = document.getElementById("ie-sess");
+  if (sessSel) {
+    sessSel.onchange = () => {
+      if (sessSel.value.toLowerCase().includes("former")) {
+        const catSel = document.getElementById("ie-cat");
+        if (catSel && [...catSel.options].some(o => o.value === "Certificate Fee")) {
+          catSel.value = "Certificate Fee";
+        }
+      }
+    };
+  }
+
+  document.getElementById("inline-quick-form").onsubmit = ev => {
+    ev.preventDefault();
+    const amt = Math.round((Number(document.getElementById("ie-amt").value) || 0) * 100) / 100;
+    const note = (document.getElementById("ie-note").value || "").trim();
+    const channel = document.getElementById("ie-ch").value || "cash";
+    if (amt <= 0) {
+      showToast("Enter a valid amount", "error");
+      return;
+    }
+    const nowIso = new Date().toISOString();
+    const baseEntry = {
+      id: uid("TX"),
+      board,
+      date: todayStr(),
+      amount: amt,
+      channel,
+      note,
+      createdAt: nowIso,
+      updatedAt: nowIso,
+      deletedAt: null,
+      versions: []
+    };
+
+    if (quickMode === "income") {
+      baseEntry.type = "income";
+      baseEntry.functionId = `${board}-fn-income`;
+      baseEntry.session = document.getElementById("ie-sess")?.value || sessions[0];
+      baseEntry.category = document.getElementById("ie-cat")?.value || feeCats[0] || "General Collection";
+      baseEntry.note = note || baseEntry.category;
+    } else if (quickMode === "expense") {
+      baseEntry.type = "expense";
+      baseEntry.functionId = `${board}-fn-expenses`;
+      baseEntry.category = document.getElementById("ie-cat")?.value || expCats[0] || "Miscellaneous Voucher";
+      baseEntry.note = note || baseEntry.category;
+    } else if (quickMode === "principal") {
+      baseEntry.type = "principal";
+      baseEntry.functionId = `${board}-fn-principal`;
+      baseEntry.sourceChannel = channel;
+      baseEntry.note = note || "Handed over to Principal";
+    } else {
+      baseEntry.type = "change";
+      baseEntry.changeTarget = "hold";
+      baseEntry.functionId = `${board}-fn-hold`;
+      baseEntry.holder = note || "Advance Recipient";
+      baseEntry.note = note || "Advance given out";
+      baseEntry.returns = [];
+    }
+
+    state.entries.unshift(baseEntry);
+    commit(`Quick-added ${baseEntry.type}`, `${baseEntry.note} (${fmtMoney(amt)})`, board);
+    showToast(`Saved ${fmtMoney(amt)} to ${board === "fine" ? "Fine" : "Main"} Board`);
+    renderDashboard(container);
+    setTimeout(() => document.getElementById("ie-amt")?.focus(), 20);
+  };
+
+  document.getElementById("btn-more-entry").onclick = () => {
+    openEntryModal({
+      presetType: quickMode === "hold" ? "change" : quickMode,
+      presetChangeTarget: quickMode === "hold" ? "hold" : ""
+    });
+  };
+
+  container.querySelectorAll("[data-dash-range]").forEach(btn => {
+    btn.onclick = () => {
+      dashChartRange = btn.dataset.dashRange;
+      renderDashboard(container);
+    };
+  });
 
   // Quick action triggers
   container.querySelectorAll("[data-quick]").forEach(btn => {

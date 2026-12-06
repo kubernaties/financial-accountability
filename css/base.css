@@ -348,3 +348,129 @@ tr:hover .hover-actions, .pool-card:hover .hover-actions {
   .split-2 { grid-template-columns: 1fr; }
   .quick-expense-form { grid-template-columns: 1fr; }
 }
+
+
+/* ==========================================================================
+   Lighting-on-Dark High-Contrast Form Controls & Inline Quick-Add Strip
+   ========================================================================== */
+input[type="text"],
+input[type="number"],
+input[type="date"],
+input[type="search"],
+input[type="password"],
+select,
+textarea {
+  background: #161b26;
+  color: #f1f5f9;
+  border: 1px solid #3b465e;
+  border-radius: 9px;
+  padding: 8px 11px;
+  font-size: 0.86rem;
+  font-family: inherit;
+  outline: none;
+  transition: border-color 0.15s, box-shadow 0.15s, background 0.15s;
+}
+
+input::placeholder,
+textarea::placeholder {
+  color: #94a3b8;
+  opacity: 0.9;
+}
+
+input:hover,
+select:hover,
+textarea:hover {
+  border-color: #5b6b8c;
+  background: #1a2130;
+}
+
+input:focus,
+select:focus,
+textarea:focus {
+  border-color: #38bdf8;
+  background: #1c2436;
+  box-shadow: 0 0 0 3px rgba(56, 189, 248, 0.24);
+}
+
+.field label {
+  color: #cbd5e1;
+  font-size: 0.78rem;
+  font-weight: 600;
+  margin-bottom: 4px;
+  display: block;
+}
+
+/* 4-Board Top Switcher Accents */
+.board-tab.active[data-board="personal"] {
+  border-bottom: 2px solid var(--sky);
+  color: #7dd3fc;
+}
+.board-tab.active[data-board="holding"] {
+  border-bottom: 2px solid var(--violet);
+  color: #c4b5fd;
+}
+
+/* Universal 1-Line Inline Quick-Add Strip (Lighting on Dark) */
+.inline-entry-strip {
+  background: linear-gradient(135deg, rgba(22, 27, 38, 0.96) 0%, rgba(19, 24, 36, 0.96) 100%);
+  border: 1px solid #334155;
+  border-radius: 14px;
+  padding: 12px 14px;
+  margin-bottom: 16px;
+  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.28);
+}
+
+.inline-entry-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+}
+
+.inline-entry-row .ie-type {
+  min-width: 148px;
+  font-weight: 600;
+}
+.inline-entry-row .ie-amt {
+  width: 128px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+.inline-entry-row .ie-note {
+  flex: 1 1 210px;
+  min-width: 180px;
+}
+.inline-entry-row .ie-sess {
+  min-width: 195px;
+}
+.inline-entry-row .ie-cat {
+  min-width: 165px;
+}
+.inline-entry-row .ie-ch {
+  min-width: 120px;
+}
+
+/* Segmented Weekly / Monthly Graph Toggle */
+.seg-toggle {
+  display: inline-flex;
+  background: #10141d;
+  border: 1px solid #334155;
+  border-radius: 9px;
+  padding: 2px;
+  gap: 2px;
+}
+.seg-toggle button {
+  border: 0;
+  background: transparent;
+  color: #94a3b8;
+  font-size: 0.74rem;
+  font-weight: 600;
+  padding: 4px 10px;
+  border-radius: 7px;
+  cursor: pointer;
+}
+.seg-toggle button.active {
+  background: #1e293b;
+  color: #f8fafc;
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.35);
+}

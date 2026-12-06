@@ -68,3 +68,61 @@ Main and Fine collections are fully separate: separate entries, balances, cards,
   Anything neither returned nor spent stays as "still to get back".
 - Expenses by someone from given-out money are counted in Expenses and in the per-event totals.
 - Existing data is untouched; new fields are optional. Service-worker cache bumped to v3 so browsers load the new files.
+
+## Project Folder & File Tree Map
+
+This repository uses a **strictly modular, zero-build ES Module architecture** (no bundler required; runs directly on GitHub Pages or any static server). Every file has a single, well-defined responsibility:
+
+```text
+financial-accountability/
+├── .nojekyll                   # Prevents Jekyll processing on GitHub Pages
+├── index.html                  # App shell: mounts #app, #modal-root, #toast-root, #xmas-layer; loads CSS + js/app.js
+├── manifest.json               # PWA web app manifest (app name, theme colors, SVG icon reference)
+├── service-worker.js           # Network-first offline PWA service worker (caches all CSS/JS modules, v7)
+├── README.md                   # User guide, deployment steps, folder tree map, and architecture rules
+├── AGENTS.md                   # Mandatory rules for AI coding assistants working on this repository
+├── icons/
+│   └── icon.svg                # Vector app icon & favicon
+├── css/
+│   ├── base.css                # CSS variables (dark/light themes), typography, buttons, forms, badges, toasts
+│   ├── dashboard.css           # Top bar, board switchers, KPI summary cards, "Where the money stands" panel
+│   ├── modals.css              # Modal backdrop, dialog container, tabs, ledger tables, cash counter grid
+│   └── xmas-game.css           # Styling for the optional seasonal Santa mini-game overlay
+└── js/
+    ├── app.js                  # Entry point: registers Service Worker, wires GitHub Sync hooks, mounts UI
+    ├── store.js                # State persistence (localStorage), non-destructive migrations, history & undo/restore
+    ├── engine.js               # Pure financial math engine: balances, formula cards, function links, reconciliation
+    ├── christmas-game.js       # Self-contained seasonal Santa/snow mini-game overlay controller
+    ├── services/
+    │   ├── crypto.js           # PBKDF2-SHA256 key derivation & AES-256-GCM encryption/decryption helpers
+    │   ├── github-api.js       # Authenticated GitHub REST API client (getFile, putFile, blob fallback, SHA conflicts)
+    │   └── github-sync.js      # Bidirectional cloud sync state machine, encrypted token vault, daily backups
+    └── ui/
+        ├── dashboard.js        # App shell, top bar, board switcher, view router & KPI card dashboard renderer
+        ├── ledger.js           # Transaction ledger table, filters, search, inline status/settlement actions
+        ├── analytics.js        # "Where the money stands" breakdown, event/holder summaries, reconciliation panel
+        ├── archive.js          # Closing cycles history, archived snapshots, soft-deleted item recovery view
+        ├── settings.js         # Settings panel: theme toggle, JSON/CSV export & restore, GitHub sync status
+        ├── modals.js           # Barrel export re-exporting all modal modules for clean imports
+        ├── modal-core.js       # Shared modal dialog lifecycle (open/close/Esc key), toast stack, HTML escaping
+        ├── modal-entries.js    # Add/Edit transaction modal, Given-Out settlement modal, Cash Counter modal
+        ├── modal-cards.js      # Custom formula card builder & card details drill-down modal
+        ├── modal-functions.js  # Manage Functions & Headings modal, cross-function links, function history/restore
+        └── modal-sync.js       # GitHub Cloud Sync setup, passphrase unlock, and portable connection.json export
+```
+
+## AI & Developer Architecture Rules (Read Before Editing)
+
+To keep this codebase clean, maintainable, and safe from regressions, **all human developers and AI assistants must follow these rules**:
+
+1. **Never Collapse Into One File:** Do **not** merge HTML, CSS, and JavaScript into a single monolithic file or inline `<script>`/`<style>` blocks. Always preserve the modular directory layout above.
+2. **Edit the Right Module:**
+   - Financial calculations, balance formulas, and reconciliation belong in `js/engine.js` (keep it pure—no DOM access).
+   - State mutations, `localStorage` persistence, history logging, and schema migrations belong in `js/store.js`.
+   - New modal dialogs belong in their corresponding `js/ui/modal-*.js` module and must be re-exported via `js/ui/modals.js`.
+3. **Update `service-worker.js` When Adding Files:** Whenever you create a new `.js`, `.css`, or asset file, add its path to `ASSETS` in `service-worker.js` and increment the `CACHE` version string.
+4. **Update This Tree Map:** If you add, rename, or remove any file or directory, update the **Project Folder & File Tree Map** in both `README.md` and `AGENTS.md`.
+5. **Preserve Core Financial Invariants:**
+   - **Main** and **Fine** boards are strictly isolated—never combine their balances or totals.
+   - Never hard-delete financial records or functions; always use soft-delete (`deleted: true`) with history snapshots.
+   - Always escape user-entered strings (`escapeHtml`) before rendering into HTML templates.

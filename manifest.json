@@ -1,12 +1,8 @@
 {
-  "name": "Financial Accountability Studio",
-  "short_name": "FinAccount",
-  "start_url": "./",
-  "scope": "./",
+  "name": "FAS — Financial Accountability Studio",
+  "short_name": "FAS Studio",
+  "start_url": "./index.html",
   "display": "standalone",
-  "background_color": "#0b1120",
-  "theme_color": "#0b1120",
-  "icons": [
-    {"src": "./icons/icon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any"}
-  ]
+  "background_color": "#0b0e14",
+  "theme_color": "#10b981"
 }

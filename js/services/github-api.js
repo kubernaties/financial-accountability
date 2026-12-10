@@ -1,2 +1,2 @@
-// GitHub Gist REST Client
-export const GIST_ENDPOINT = "https://api.github.com/gists";
+// GitHub Repository Contents API Client (Non-Overwriting)
+export function repoContentsUrl(repo, path) { return `https://api.github.com/repos/${repo}/contents/${path}`; }

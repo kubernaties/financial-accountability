@@ -433,3 +433,26 @@
 @media (max-width: 600px) {
   .cash-verify-grid { grid-template-columns: 1fr; }
 }
+
+.cash-verify-card.cv-priority {
+  box-shadow: 0 0 0 2px rgba(56, 189, 248, 0.35), 0 8px 24px rgba(0,0,0,0.25);
+  transform: scale(1.01);
+}
+.cv-prio-tag {
+  display: inline-block;
+  margin-left: 6px;
+  padding: 1px 7px;
+  border-radius: 999px;
+  font-size: 0.65rem;
+  font-weight: 800;
+  background: rgba(56, 189, 248, 0.25);
+  color: #7dd3fc;
+  vertical-align: middle;
+}
+.cash-verify-card.cv-fine.cv-priority {
+  box-shadow: 0 0 0 2px rgba(245, 158, 11, 0.4), 0 8px 24px rgba(0,0,0,0.25);
+}
+.cash-verify-card.cv-fine.cv-priority .cv-prio-tag {
+  background: rgba(245, 158, 11, 0.25);
+  color: #fbbf24;
+}

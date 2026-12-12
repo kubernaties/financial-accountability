@@ -131,6 +131,21 @@ export function renderApp() {
 
 const esc = escapeHtml;
 
+/** e.g. "2026-12-12" -> "Saturday" */
+function weekdayName(dateStr) {
+  if (!dateStr) return "";
+  const d = new Date(dateStr + "T12:00:00");
+  if (Number.isNaN(d.getTime())) return "";
+  return d.toLocaleDateString("en-US", { weekday: "long" });
+}
+
+function formatDateWithDay(dateStr) {
+  if (!dateStr) return "";
+  const day = weekdayName(dateStr);
+  return day ? `${day}, ${dateStr}` : dateStr;
+}
+
+
 /** Builds an interactive SVG smooth trend line chart for the Option 3 Analytics Hero (Weekly or Monthly). */
 function buildTrendSvg(points) {
   const w = 640;
@@ -234,13 +249,22 @@ export function renderDashboard(container) {
   const expCats = state.expenseCategories || [];
   const sessions = state.sessions || ["2026-2027 (Current)", "2025-2026 (Current)", "Former / Ex-Student (Bokeya & Documents)"];
 
-  // —— 4-pool physical cash verification ——
+  // —— Physical cash verification (priority by active board; each team pool separate) ——
   const mainV = cashVerifyStatus("main");
   const fineV = cashVerifyStatus("fine");
-  const tempV = cashVerifyStatus("temporary");
   const persV = cashVerifyStatus("personal");
   const unpaidBorrows = unpaidCrossPoolBorrows();
   const dailyMap = computeDailyMapping(todayStr());
+
+  const activeHoldingPools = (state.holdingPools || []).filter(p => !p.deletedAt && !p.closedAt);
+  const teamVerifyCards = activeHoldingPools.map(p => ({
+    pool: "hold:" + p.id,
+    title: "🟣 " + (p.name || "Team Pool"),
+    colorClass: "cv-temp",
+    colorHex: "#a855f7",
+    v: cashVerifyStatus("hold:" + p.id),
+    poolName: p.name || "Team Pool"
+  }));
 
   const verifyBadge = (v) => {
     if (v.status === "matched") return `<span class="cv-badge ok">${esc(v.label)}</span>`;
@@ -249,15 +273,16 @@ export function renderDashboard(container) {
     return `<span class="cv-badge neutral">Not verified yet</span>`;
   };
 
-  const buildVerifyCard = (pool, title, colorClass, colorHex, v) => {
+  const buildVerifyCard = (pool, title, colorClass, colorHex, v, priority = false) => {
+    const safeId = String(pool).replace(/[^a-zA-Z0-9_-]/g, "_");
     const physVal = v.physical != null ? String(v.physical) : "";
     const checked = state.cashVerifications?.[pool]?.checkedAt
       ? new Date(state.cashVerifications[pool].checkedAt).toLocaleString()
       : "Never";
     return `
-      <article class="cash-verify-card ${colorClass}" data-pool="${esc(pool)}">
+      <article class="cash-verify-card ${colorClass}${priority ? " cv-priority" : ""}" data-pool="${esc(pool)}">
         <div class="cv-header" style="border-color:${colorHex}">
-          <span class="cv-title">${esc(title)}</span>
+          <span class="cv-title">${esc(title)}${priority ? ' <span class="cv-prio-tag">FOCUS</span>' : ""}</span>
           ${verifyBadge(v)}
         </div>
         <div class="cv-body">
@@ -266,9 +291,9 @@ export function renderDashboard(container) {
             <strong class="cv-amount">${fmtMoney(v.expected)}</strong>
           </div>
           <div class="cv-input-row">
-            <label class="cv-label" for="cv-phys-${esc(pool)}">Actual Physical Cash on Hand (৳)</label>
+            <label class="cv-label" for="cv-phys-${esc(safeId)}">Actual Physical Cash on Hand (৳)</label>
             <div class="cv-input-group">
-              <input type="number" step="0.01" id="cv-phys-${esc(pool)}" class="cv-phys-input" data-pool="${esc(pool)}" value="${esc(physVal)}" placeholder="Count & type total ৳">
+              <input type="number" step="0.01" id="cv-phys-${esc(safeId)}" class="cv-phys-input" data-pool="${esc(pool)}" value="${esc(physVal)}" placeholder="Count & type total ৳">
               <button type="button" class="btn sm primary cv-verify-btn" data-pool="${esc(pool)}">Verify Cash</button>
             </div>
           </div>
@@ -278,12 +303,31 @@ export function renderDashboard(container) {
     `;
   };
 
+  // Priority order: active board first, then others, each team pool as its own card
+  const orderedVerifyCards = [];
+  const pushCard = (pool, title, colorClass, colorHex, v, isPrio) => {
+    orderedVerifyCards.push(buildVerifyCard(pool, title, colorClass, colorHex, v, isPrio));
+  };
+
+  if (board === "fine") {
+    pushCard("fine", "🟠 FINE CASH", "cv-fine", "#f59e0b", fineV, true);
+    pushCard("main", "🔵 MAIN INCOME", "cv-main", "#38bdf8", mainV, false);
+  } else {
+    pushCard("main", "🔵 MAIN INCOME", "cv-main", "#38bdf8", mainV, true);
+    pushCard("fine", "🟠 FINE CASH", "cv-fine", "#f59e0b", fineV, false);
+  }
+  // Each team / temporary holding pool = separate card
+  for (const tc of teamVerifyCards) {
+    pushCard(tc.pool, tc.title, tc.colorClass, tc.colorHex, tc.v, false);
+  }
+  if (!teamVerifyCards.length) {
+    pushCard("temporary", "🟣 TEMPORARY / TEAM (none open)", "cv-temp", "#a855f7", cashVerifyStatus("temporary"), false);
+  }
+  pushCard("personal", "🟢 PERSONAL / OTHER", "cv-pers", "#10b981", persV, false);
+
   const verifyCardsHtml = `
     <div class="cash-verify-grid">
-      ${buildVerifyCard("main", "🔵 MAIN INCOME", "cv-main", "#38bdf8", mainV)}
-      ${buildVerifyCard("fine", "🟠 FINE CASH", "cv-fine", "#f59e0b", fineV)}
-      ${buildVerifyCard("temporary", "🟣 TEMPORARY MONEY", "cv-temp", "#a855f7", tempV)}
-      ${buildVerifyCard("personal", "🟢 PERSONAL / OTHER", "cv-pers", "#10b981", persV)}
+      ${orderedVerifyCards.join("")}
     </div>
   `;
 
@@ -295,16 +339,24 @@ export function renderDashboard(container) {
         <span class="pill amber">${unpaidBorrows.length} unpaid</span>
       </div>
       <div class="borrow-list">
-        ${unpaidBorrows.map(b => `
+        ${unpaidBorrows.map(b => {
+          let srcLabel = "Temporary Money (Purple)";
+          if (b.source === "fine") srcLabel = "Fine Cash (Orange)";
+          else if (b.sourcePoolId) {
+            const hp = (state.holdingPools || []).find(p => p.id === b.sourcePoolId);
+            srcLabel = hp ? `Team: ${hp.name || "Pool"}` : "Temporary Money";
+          }
+          const dayLabel = formatDateWithDay(b.date);
+          return `
           <div class="borrow-row" data-borrow-id="${esc(b.id)}">
             <div class="borrow-info">
-              <strong>Main borrowed ${fmtMoney(b.amount)} from ${esc(b.source === "fine" ? "Fine Cash (Orange)" : "Temporary Money (Purple)")}</strong>
-              <span class="borrow-purpose">${esc(b.purpose || "No purpose noted")} · ${esc(b.date || "")}</span>
+              <strong>Main borrowed ${fmtMoney(b.amount)} from ${esc(srcLabel)}</strong>
+              <span class="borrow-purpose">${esc(b.purpose || "No purpose noted")} · ${esc(dayLabel)}</span>
               <span class="pill rose">UNPAID</span>
             </div>
             <button type="button" class="btn sm emerald borrow-return-btn" data-borrow-id="${esc(b.id)}">Return Cash</button>
-          </div>
-        `).join("")}
+          </div>`;
+        }).join("")}
       </div>
     </div>
   ` : `
@@ -413,8 +465,13 @@ export function renderDashboard(container) {
         <div class="section-head"><h3 class="section-title">Who Owes Me</h3><span class="pill emerald">${fmtMoney(metrics.stillToGetBack)}</span></div>
         ${whoOwesEntries.length ? whoOwesEntries.map(e => {
           const st = changeStatus(e);
+          const personName = (e.holder || e.person || e.note || "Unknown").trim() || "Unknown";
+          const dayLabel = formatDateWithDay(e.date);
           return `<div class="iou-row">
-            <div><strong>${esc(e.note || e.person || "Unknown")}</strong><div class="iou-meta">${esc(e.date || "")} · ${esc(e.reason || "")}</div></div>
+            <div>
+              <strong>${esc(personName)}</strong>
+              <div class="iou-meta">${esc(dayLabel)}${e.reason ? " · " + esc(e.reason) : ""}</div>
+            </div>
             <div class="iou-actions"><strong>${fmtMoney(st.outstanding)}</strong>
               <button type="button" class="btn sm" data-return-id="${esc(e.id)}">Settle / Mark Paid</button>
             </div>
@@ -436,8 +493,13 @@ export function renderDashboard(container) {
         <div class="section-head"><h3 class="section-title">Student Change to Give Back</h3><span class="pill amber">${fmtMoney(metrics.pendingStudent)}</span></div>
         ${studentChangeEntries.length ? studentChangeEntries.map(e => {
           const st = changeStatus(e);
+          const personName = (e.holder || e.person || e.note || "Student").trim() || "Student";
+          const dayLabel = formatDateWithDay(e.date);
           return `<div class="iou-row">
-            <div><strong>${esc(e.note || e.person || "Student")}</strong><div class="iou-meta">${esc(e.date || "")}</div></div>
+            <div>
+              <strong>${esc(personName)}</strong>
+              <div class="iou-meta">${esc(dayLabel)}</div>
+            </div>
             <div class="iou-actions"><strong>${fmtMoney(st.outstanding)}</strong>
               <button type="button" class="btn sm" data-return-id="${esc(e.id)}">Returned</button>
             </div>
@@ -792,17 +854,19 @@ export function renderDashboard(container) {
   container.querySelectorAll(".cv-verify-btn").forEach(btn => {
     btn.onclick = () => {
       const pool = btn.dataset.pool;
-      const input = document.getElementById(`cv-phys-${pool}`);
+      const safeId = String(pool).replace(/[^a-zA-Z0-9_-]/g, "_");
+      const input = document.getElementById(`cv-phys-${safeId}`) || container.querySelector(`.cv-phys-input[data-pool="${pool}"]`);
       const val = Math.round((Number(input?.value) || 0) * 100) / 100;
       if (!state.cashVerifications) state.cashVerifications = {};
-      if (!state.cashVerifications[pool]) state.cashVerifications[pool] = {};
+      if (!state.cashVerifications[pool]) state.cashVerifications[pool] = { physical: null, checkedAt: null, note: "" };
       state.cashVerifications[pool].physical = val;
       state.cashVerifications[pool].checkedAt = new Date().toISOString();
-      commit(`Verified physical cash (${pool})`, `${fmtMoney(val)} counted`, pool === "main" || pool === "fine" ? pool : board);
+      const boardForAudit = (pool === "main" || pool === "fine") ? pool : board;
+      commit(`Verified physical cash (${pool})`, `${fmtMoney(val)} counted`, boardForAudit);
       const st = cashVerifyStatus(pool);
       if (st.status === "short") showToast(st.label, "error");
       else if (st.status === "matched") showToast("✓ Cash matched!", "success");
-      else showToast(st.label, "info");
+      else showToast(st.label || "Verified", "info");
       renderDashboard(container);
     };
   });
@@ -913,6 +977,11 @@ export function renderDashboard(container) {
 
 /** Modal to record a cross-pool borrow (Fine or Temporary → Main). */
 function openCrossPoolBorrowModal(onDone) {
+  const teamPools = (state.holdingPools || []).filter(p => !p.deletedAt && !p.closedAt);
+  const teamOpts = teamPools.map(p =>
+    `<option value="hold:${esc(p.id)}">🟣 Team: ${esc(p.name || "Pool")}</option>`
+  ).join("");
+
   openModal(`
     <div class="modal-card" style="max-width:480px">
       <div class="modal-head">
@@ -921,13 +990,13 @@ function openCrossPoolBorrowModal(onDone) {
       </div>
       <form id="cross-borrow-form" class="modal-body" style="display:flex;flex-direction:column;gap:12px">
         <p style="margin:0;font-size:0.85rem;color:var(--text-soft)">
-          Pull cash from Fine Cash or Temporary Money into Main Income for an urgent college expense.
-          This does <strong>not</strong> count as Main income — it tracks an unpaid IOU until you return it.
+          Pull cash from Fine Cash or a specific Team / Temporary pool into Main for an urgent expense.
+          This is <strong>not</strong> Main income — it stays an unpaid IOU until returned.
         </p>
         <label>Source Pool
           <select id="cb-source" required>
             <option value="fine">🟠 Fine Cash</option>
-            <option value="temporary">🟣 Temporary Money</option>
+            ${teamOpts || '<option value="temporary">🟣 Temporary (no open teams)</option>'}
           </select>
         </label>
         <label>Amount (৳)
@@ -953,7 +1022,22 @@ function openCrossPoolBorrowModal(onDone) {
 
   document.getElementById("cross-borrow-form").onsubmit = ev => {
     ev.preventDefault();
-    const source = document.getElementById("cb-source").value;
+    const rawSource = document.getElementById("cb-source").value;
+    let source = rawSource;
+    let sourcePoolId = null;
+    let sourceLabel = "Fine Cash";
+    if (rawSource === "fine") {
+      source = "fine";
+      sourceLabel = "Fine Cash";
+    } else if (rawSource.startsWith("hold:")) {
+      source = "temporary";
+      sourcePoolId = rawSource.slice(5);
+      const hp = (state.holdingPools || []).find(p => p.id === sourcePoolId);
+      sourceLabel = hp ? `Team: ${hp.name || "Pool"}` : "Temporary";
+    } else {
+      source = "temporary";
+      sourceLabel = "Temporary";
+    }
     const amount = Math.round((Number(document.getElementById("cb-amt").value) || 0) * 100) / 100;
     const purpose = (document.getElementById("cb-purpose").value || "").trim();
     const date = document.getElementById("cb-date").value || todayStr();
@@ -965,6 +1049,7 @@ function openCrossPoolBorrowModal(onDone) {
     const borrow = {
       id: uid("BOR"),
       source,
+      sourcePoolId,
       destination: "main",
       amount,
       purpose,
@@ -978,12 +1063,12 @@ function openCrossPoolBorrowModal(onDone) {
     state.crossPoolBorrows.unshift(borrow);
     commit(
       "Cross-pool borrow",
-      `Main borrowed ${fmtMoney(amount)} from ${source} for ${purpose}`,
+      `Main borrowed ${fmtMoney(amount)} from ${sourceLabel} for ${purpose}`,
       "main",
       { entityType: "crossPoolBorrow", entityId: borrow.id }
     );
     closeModal();
-    showToast(`Borrowed ${fmtMoney(amount)} from ${source === "fine" ? "Fine Cash" : "Temporary"} — UNPAID`);
+    showToast(`Borrowed ${fmtMoney(amount)} from ${sourceLabel} — UNPAID`);
     if (typeof onDone === "function") onDone();
   };
 }

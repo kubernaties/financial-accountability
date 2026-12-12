@@ -267,19 +267,32 @@ export const DEFAULT_EVENTS = [
   "Form Fill-up",
   "Result Publication",
   "Certificate / Testimonial Distribution",
+  "Marksheet / Transcript Issue",
+  "Monthly Fee Collection Day",
+  "Late Fine Drive",
   "Annual Sports",
   "Cultural Program",
   "Annual Picnic / Study Tour",
+  "Excursion / Educational Tour",
   "National Day (21 Feb / 26 Mar / 16 Dec)",
+  "Victory Day / Independence Day Program",
+  "Milad / Religious Observance",
   "Farewell / Reception",
+  "Teacher / Staff Farewell Contribution",
   "Seminar / Workshop",
   "Parent / Teacher Meeting",
   "Governing Body / Staff Meeting",
   "Inspection / Visit (DG / Board / Ministry)",
+  "Generator / Fuel Emergency",
+  "Exam Printing / Question Paper",
   "Repair & Maintenance",
+  "Electricity / Utility Bill",
+  "Wi-Fi / Internet Bill",
   "Office / Daily Running",
   "Library",
   "Lab / Practical",
+  "Student Refund / Adjustment",
+  "Team / Class Fund (Temp Holding)",
   "Other Event"
 ];
 
@@ -316,7 +329,7 @@ export function defaultState() {
     ],
     feeCategories: {
       main: [
-        "Monthly Tuition Fee",
+        "Monthly Fee",
         "Certificate Fee",
         "Testimonial Fee",
         "Marksheet Fee",
@@ -417,16 +430,21 @@ function sanitize(raw) {
   const rawSess = Array.isArray(raw.sessions) && raw.sessions.length ? raw.sessions : [];
   const mergedSess = [...new Set([...d.sessions, ...rawSess.filter(x => !["2026-2027", "2025-2026"].includes(x))])];
   s.sessions = mergedSess;
-  // Ensure "Monthly Tuition Fee" is always the first main category (migration-safe)
-  const mainCats = Array.isArray(raw.feeCategories?.main) && raw.feeCategories.main.length
+  // Ensure "Monthly Fee" is always the first main category (migration-safe)
+  let mainCats = Array.isArray(raw.feeCategories?.main) && raw.feeCategories.main.length
     ? [...raw.feeCategories.main]
     : [...d.feeCategories.main];
-  const mtfIdx = mainCats.indexOf("Monthly Tuition Fee");
+  // Migrate legacy name "Monthly Tuition Fee" -> "Monthly Fee"
+  for (let i = 0; i < mainCats.length; i++) {
+    if (mainCats[i] === "Monthly Tuition Fee") mainCats[i] = "Monthly Fee";
+  }
+  mainCats = [...new Set(mainCats)];
+  const mtfIdx = mainCats.indexOf("Monthly Fee");
   if (mtfIdx > 0) {
     mainCats.splice(mtfIdx, 1);
-    mainCats.unshift("Monthly Tuition Fee");
+    mainCats.unshift("Monthly Fee");
   } else if (mtfIdx < 0) {
-    mainCats.unshift("Monthly Tuition Fee");
+    mainCats.unshift("Monthly Fee");
   }
   s.feeCategories = {
     main: mainCats,
@@ -485,7 +503,7 @@ function sanitize(raw) {
     items: Array.isArray(pool.items) ? pool.items : [],
     ...pool
   })) : [];
-  // Physical cash verification state (non-destructive migration)
+  // Physical cash verification state (non-destructive migration; keeps per-team hold:* keys)
   const cv = raw.cashVerifications || {};
   s.cashVerifications = {
     main: { physical: null, checkedAt: null, note: "", ...(cv.main || {}) },
@@ -493,6 +511,11 @@ function sanitize(raw) {
     temporary: { physical: null, checkedAt: null, note: "", ...(cv.temporary || {}) },
     personal: { physical: null, checkedAt: null, note: "", ...(cv.personal || {}) }
   };
+  for (const [k, v] of Object.entries(cv)) {
+    if (k.startsWith("hold:") && v && typeof v === "object") {
+      s.cashVerifications[k] = { physical: null, checkedAt: null, note: "", ...v };
+    }
+  }
   // Cross-pool borrowings
   s.crossPoolBorrows = Array.isArray(raw.crossPoolBorrows)
     ? raw.crossPoolBorrows.map(b => ({
@@ -648,11 +671,11 @@ export function mergeRemoteState(remoteRaw) {
   }
   state.sessions = [...new Set([...remote.sessions, ...state.sessions])];
   if (!state.accounts?.length) state.accounts = remote.accounts;
-  // Keep Monthly Tuition Fee first after merge
+  // Keep Monthly Fee first after merge
   const mergedMain = [...new Set([...remote.feeCategories.main, ...state.feeCategories.main])];
-  const mIdx = mergedMain.indexOf("Monthly Tuition Fee");
-  if (mIdx > 0) { mergedMain.splice(mIdx, 1); mergedMain.unshift("Monthly Tuition Fee"); }
-  else if (mIdx < 0) mergedMain.unshift("Monthly Tuition Fee");
+  const mIdx = mergedMain.indexOf("Monthly Fee");
+  if (mIdx > 0) { mergedMain.splice(mIdx, 1); mergedMain.unshift("Monthly Fee"); }
+  else if (mIdx < 0) mergedMain.unshift("Monthly Fee");
   state.feeCategories.main = mergedMain;
   state.feeCategories.fine = [...new Set([...remote.feeCategories.fine, ...state.feeCategories.fine])];
   state.expenseCategories = [...new Set([...remote.expenseCategories, ...state.expenseCategories])];

@@ -524,20 +524,31 @@ export function expectedPhysicalCash(pool) {
       .reduce((s, b) => s + (Number(b.amount) || 0), 0);
     return Math.round((m.cashInHand - lentOut) * 100) / 100;
   }
+  // Per-team holding pool: pool key format "hold:<poolId>"
+  if (typeof pool === "string" && pool.startsWith("hold:")) {
+    const poolId = pool.slice(5);
+    const hp = (state.holdingPools || []).find(p => p.id === poolId && !p.deletedAt);
+    if (!hp) return 0;
+    const items = (hp.items || []).filter(i => !i.deletedAt);
+    const tin = items.filter(i => i.kind !== "out").reduce((s, i) => s + (Number(i.amount) || 0), 0);
+    const tout = items.filter(i => i.kind === "out").reduce((s, i) => s + (Number(i.amount) || 0), 0);
+    const lentOut = unpaidBorrows
+      .filter(b => b.source === "temporary" && (b.sourcePoolId === poolId || !b.sourcePoolId))
+      .reduce((s, b) => s + (Number(b.amount) || 0), 0);
+    // Only subtract lent-out if this specific pool was the source
+    const lentThis = unpaidBorrows
+      .filter(b => b.source === "temporary" && b.sourcePoolId === poolId)
+      .reduce((s, b) => s + (Number(b.amount) || 0), 0);
+    return Math.round((tin - tout - lentThis) * 100) / 100;
+  }
   if (pool === "temporary") {
+    // Aggregate of all open holding pools
     const pools = (state.holdingPools || []).filter(p => !p.deletedAt && !p.closedAt);
     let total = 0;
     for (const p of pools) {
-      const items = (p.items || []).filter(i => !i.deletedAt);
-      const tin = items.filter(i => i.kind !== "out").reduce((s, i) => s + (Number(i.amount) || 0), 0);
-      const tout = items.filter(i => i.kind === "out").reduce((s, i) => s + (Number(i.amount) || 0), 0);
-      total += tin - tout;
+      total += expectedPhysicalCash("hold:" + p.id);
     }
-    const lentOut = unpaidBorrows
-      .filter(b => b.source === "temporary")
-      .reduce((s, b) => s + (Number(b.amount) || 0), 0);
-    // Holding pools may mix channels; treat total balance as expected physical for verification
-    return Math.round((total - lentOut) * 100) / 100;
+    return Math.round(total * 100) / 100;
   }
   if (pool === "personal") {
     const items = (state.personalExpenses || []).filter(p => !p.deletedAt);

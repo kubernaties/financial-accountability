@@ -10,6 +10,7 @@ import { openFormulaCardModal, openEntryModal, openCloseAccountabilityModal, ope
 import { openModal, closeModal } from "./modal-core.js";
 import { formatDateWithDay, safeDomId, buildCashVerifyCardHtml, money } from "./helpers.js";
 
+import { buildMoneyFlowHtml } from "./money-flow.js";
 import { renderLedger } from "./ledger.js";
 import { renderAnalytics } from "./analytics.js";
 import { renderArchive } from "./archive.js";
@@ -323,86 +324,8 @@ export function renderDashboard(container) {
     </div>
   `;
 
-  // Visual money flow SVG
-  const borrowFromFine = unpaidBorrows.filter(b => b.source === "fine").reduce((s, b) => s + b.amount, 0);
-  const borrowFromTemp = unpaidBorrows.filter(b => b.source === "temporary").reduce((s, b) => s + b.amount, 0);
-  const whoOwesMe = metrics.stillToGetBack || 0;
-  const whoIOwe = metrics.stillToGivePrincipal || 0;
-  const studentChange = metrics.pendingStudent || 0;
-  const mainShort = mainV.status === "short" ? Math.abs(mainV.diff) : 0;
-
-  const moneyFlowSvg = `
-    <div class="section-box money-flow-box">
-      <div class="section-head">
-        <h3 class="section-title">Visual Money Flow &amp; Accountability Map</h3>
-        <span style="font-size:0.76rem;color:var(--text-soft)">Live relationships across pools</span>
-      </div>
-      <div class="money-flow-stage">
-        <svg viewBox="0 0 920 280" class="money-flow-svg" aria-label="Money flow diagram">
-          <defs>
-            <marker id="arrowOrange" markerWidth="10" markerHeight="10" refX="8" refY="3" orient="auto"><path d="M0,0 L8,3 L0,6 Z" fill="#f59e0b"/></marker>
-            <marker id="arrowPurple" markerWidth="10" markerHeight="10" refX="8" refY="3" orient="auto"><path d="M0,0 L8,3 L0,6 Z" fill="#a855f7"/></marker>
-            <marker id="arrowGreen" markerWidth="10" markerHeight="10" refX="8" refY="3" orient="auto"><path d="M0,0 L8,3 L0,6 Z" fill="#10b981"/></marker>
-            <marker id="arrowRed" markerWidth="10" markerHeight="10" refX="8" refY="3" orient="auto"><path d="M0,0 L8,3 L0,6 Z" fill="#f43f5e"/></marker>
-            <marker id="arrowAmber" markerWidth="10" markerHeight="10" refX="8" refY="3" orient="auto"><path d="M0,0 L8,3 L0,6 Z" fill="#fbbf24"/></marker>
-            <filter id="glowOrange"><feGaussianBlur stdDeviation="2.5" result="b"/><feMerge><feMergeNode in="b"/><feMergeNode in="SourceGraphic"/></feMerge></filter>
-            <filter id="glowPurple"><feGaussianBlur stdDeviation="2.5" result="b"/><feMerge><feMergeNode in="b"/><feMergeNode in="SourceGraphic"/></feMerge></filter>
-          </defs>
-          <!-- Source pools left -->
-          <rect x="20" y="40" width="150" height="56" rx="12" fill="rgba(245,158,11,0.15)" stroke="#f59e0b" stroke-width="2"/>
-          <text x="95" y="65" text-anchor="middle" fill="#fbbf24" font-size="13" font-weight="700">Fine Cash</text>
-          <text x="95" y="82" text-anchor="middle" fill="#fcd34d" font-size="11">${fmtMoney(fineV.expected)}</text>
-
-          <rect x="20" y="160" width="150" height="56" rx="12" fill="rgba(168,85,247,0.15)" stroke="#a855f7" stroke-width="2"/>
-          <text x="95" y="185" text-anchor="middle" fill="#c084fc" font-size="13" font-weight="700">Temporary</text>
-          <text x="95" y="202" text-anchor="middle" fill="#d8b4fe" font-size="11">${fmtMoney(tempV.expected)}</text>
-
-          <!-- Center Main -->
-          <rect x="320" y="90" width="180" height="80" rx="14" fill="rgba(56,189,248,0.18)" stroke="#38bdf8" stroke-width="2.5"/>
-          <text x="410" y="122" text-anchor="middle" fill="#7dd3fc" font-size="15" font-weight="800">MAIN INCOME</text>
-          <text x="410" y="145" text-anchor="middle" fill="#bae6fd" font-size="13">${fmtMoney(mainV.expected)}</text>
-
-          <!-- Right targets -->
-          <rect x="680" y="20" width="200" height="48" rx="10" fill="rgba(16,185,129,0.12)" stroke="#10b981" stroke-width="1.5"/>
-          <text x="780" y="40" text-anchor="middle" fill="#6ee7b7" font-size="12" font-weight="700">Who Owes Me</text>
-          <text x="780" y="56" text-anchor="middle" fill="#a7f3d0" font-size="11">${fmtMoney(whoOwesMe)}</text>
-
-          <rect x="680" y="85" width="200" height="48" rx="10" fill="rgba(244,63,94,0.12)" stroke="#f43f5e" stroke-width="1.5"/>
-          <text x="780" y="105" text-anchor="middle" fill="#fb7185" font-size="12" font-weight="700">Who I Owe / Principal</text>
-          <text x="780" y="121" text-anchor="middle" fill="#fda4af" font-size="11">${fmtMoney(whoIOwe)}</text>
-
-          <rect x="680" y="150" width="200" height="48" rx="10" fill="rgba(251,191,36,0.12)" stroke="#fbbf24" stroke-width="1.5"/>
-          <text x="780" y="170" text-anchor="middle" fill="#fcd34d" font-size="12" font-weight="700">Student Change Back</text>
-          <text x="780" y="186" text-anchor="middle" fill="#fde68a" font-size="11">${fmtMoney(studentChange)}</text>
-
-          ${mainShort > 0 ? `
-          <rect x="680" y="215" width="200" height="48" rx="10" fill="rgba(239,68,68,0.2)" stroke="#ef4444" stroke-width="2" stroke-dasharray="6 3"/>
-          <text x="780" y="235" text-anchor="middle" fill="#fca5a5" font-size="12" font-weight="800">⚠️ MISSING CASH</text>
-          <text x="780" y="252" text-anchor="middle" fill="#fecaca" font-size="12">−${fmtMoney(mainShort)}</text>
-          ` : `
-          <rect x="680" y="215" width="200" height="48" rx="10" fill="rgba(16,185,129,0.08)" stroke="#34d399" stroke-width="1" stroke-dasharray="4 3"/>
-          <text x="780" y="242" text-anchor="middle" fill="#6ee7b7" font-size="12" font-weight="600">Physical cash OK</text>
-          `}
-
-          <!-- Arrows left → center -->
-          ${borrowFromFine > 0 ? `
-          <path d="M170 68 C240 68, 280 110, 320 120" fill="none" stroke="#f59e0b" stroke-width="2.5" marker-end="url(#arrowOrange)" filter="url(#glowOrange)"/>
-          <text x="240" y="58" text-anchor="middle" fill="#fbbf24" font-size="11" font-weight="700">borrow ${fmtMoney(borrowFromFine)}</text>
-          ` : ""}
-          ${borrowFromTemp > 0 ? `
-          <path d="M170 188 C240 188, 280 150, 320 140" fill="none" stroke="#a855f7" stroke-width="2.5" marker-end="url(#arrowPurple)" filter="url(#glowPurple)"/>
-          <text x="240" y="210" text-anchor="middle" fill="#c084fc" font-size="11" font-weight="700">borrow ${fmtMoney(borrowFromTemp)}</text>
-          ` : ""}
-
-          <!-- Arrows center → right -->
-          <path d="M500 110 C580 80, 620 50, 680 44" fill="none" stroke="#10b981" stroke-width="2" marker-end="url(#arrowGreen)"/>
-          <path d="M500 130 C580 120, 620 110, 680 109" fill="none" stroke="#f43f5e" stroke-width="2" marker-end="url(#arrowRed)"/>
-          <path d="M500 150 C580 165, 620 170, 680 174" fill="none" stroke="#fbbf24" stroke-width="2" marker-end="url(#arrowAmber)"/>
-          ${mainShort > 0 ? `<path d="M500 160 C580 200, 620 230, 680 239" fill="none" stroke="#ef4444" stroke-width="2" stroke-dasharray="5 3" marker-end="url(#arrowRed)"/>` : ""}
-        </svg>
-      </div>
-    </div>
-  `;
+  // Visual money flow — active board sits in the middle (see money-flow.js)
+  const moneyFlowSvg = buildMoneyFlowHtml({ board, metrics, recon, mainV, fineV, tempV, unpaidBorrows });
 
   // People / IOUs section
   const holdEntries = state.entries.filter(

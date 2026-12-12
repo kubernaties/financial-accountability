@@ -53,6 +53,7 @@ financial-accountability/
     │   └── github-sync.js      # Bidirectional cloud sync state machine, encrypted token vault, daily backups
     └── ui/
         ├── dashboard.js        # App shell, top bar, board switcher, view router & KPI card dashboard renderer
+        ├── money-flow.js      # Board-aware Visual Money Flow map (active board in centre, shows missing money)
         ├── ledger.js           # Transaction ledger table, filters, search, inline status/settlement actions
         ├── analytics.js        # "Where the money stands" breakdown, event/holder summaries, reconciliation panel
         ├── archive.js          # Closing cycles history, archived snapshots, soft-deleted item recovery view

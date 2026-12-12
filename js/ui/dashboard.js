@@ -252,6 +252,7 @@ export function renderDashboard(container) {
   // —— Physical cash verification (priority by active board; each team pool separate) ——
   const mainV = cashVerifyStatus("main");
   const fineV = cashVerifyStatus("fine");
+  const tempV = cashVerifyStatus("temporary");
   const persV = cashVerifyStatus("personal");
   const unpaidBorrows = unpaidCrossPoolBorrows();
   const dailyMap = computeDailyMapping(todayStr());
@@ -983,12 +984,11 @@ function openCrossPoolBorrowModal(onDone) {
   ).join("");
 
   openModal(`
-    <div class="modal-card" style="max-width:480px">
-      <div class="modal-head">
-        <h2>⇄ Borrow / Payback</h2>
-        <button type="button" class="icon-btn" data-close-modal>×</button>
-      </div>
-      <form id="cross-borrow-form" class="modal-body" style="display:flex;flex-direction:column;gap:12px">
+    <div class="section-head">
+      <h3 class="section-title">⇄ Borrow / Payback</h3>
+      <button type="button" class="btn sm" data-close-modal>✕</button>
+    </div>
+    <form id="cross-borrow-form" style="display:flex;flex-direction:column;gap:12px;padding:4px 0 8px">
         <p style="margin:0;font-size:0.85rem;color:var(--text-soft)">
           Pull cash from Fine Cash or a specific Team / Temporary pool into Main for an urgent expense.
           This is <strong>not</strong> Main income — it stays an unpaid IOU until returned.
@@ -1013,7 +1013,6 @@ function openCrossPoolBorrowModal(onDone) {
           <button type="submit" class="btn primary">Record Borrow</button>
         </div>
       </form>
-    </div>
   `);
 
   document.querySelectorAll("[data-close-modal]").forEach(b => {

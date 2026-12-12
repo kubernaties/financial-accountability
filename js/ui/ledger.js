@@ -1,0 +1,146 @@
+/**
+ * Ledger Table View Renderer
+ * Provides searchable, filterable transaction management for the active board
+ * with inline Edit, Settle/Return, and Soft-Delete actions.
+ */
+import { state, commit, escapeHtml, pushVersion } from "../store.js";
+import { fmtMoney, changeStatus } from "../engine.js";
+import { openEntryModal, openReturnModal, showToast } from "./modals.js";
+
+const esc = escapeHtml;
+let filterType = "all";
+let filterChannel = "all";
+let filterScope = "open";
+let searchQuery = "";
+
+/** Renders the filterable transaction ledger table for the active board. */
+export function renderLedger(container) {
+  const board = state.activeBoard;
+  const typeLabels = {
+    income: "Collection",
+    expense: "Expense",
+    principal: "Handover",
+    transfer: "Transfer",
+    change: "Pending / Advance",
+    held: "Held Money",
+    custom: "Custom"
+  };
+  const chLabels = { cash: "Hand Cash", mobile: "Mobile", bank: "Bank" };
+
+  const filtered = state.entries.filter(e => {
+    if (e.board !== board || e.deletedAt) return false;
+    if (filterScope === "open" && e.closedId) return false;
+    if (filterScope === "closed" && !e.closedId) return false;
+    if (filterType !== "all" && e.type !== filterType) return false;
+    if (filterChannel !== "all" && e.channel !== filterChannel) return false;
+    if (searchQuery) {
+      const hay = `${e.category} ${e.note} ${e.holder} ${e.owner} ${e.event} ${e.reason} ${e.session} ${e.voucherNo} ${e.date}`.toLowerCase();
+      if (!hay.includes(searchQuery.toLowerCase())) return false;
+    }
+    return true;
+  });
+
+  container.innerHTML = `
+    <div class="section-box">
+      <div class="section-head">
+        <div>
+          <h3 class="section-title">${board === "fine" ? "Fine" : "Main"} Collection Ledger (${filtered.length})</h3>
+          <span style="font-size:0.78rem;color:var(--text-soft)">Filtered transactions for the active board</span>
+        </div>
+        <button class="btn primary" id="led-add">+ New Entry</button>
+      </div>
+
+      <div class="filter-bar">
+        <input type="search" id="led-search" value="${esc(searchQuery)}" placeholder="Search student, note, category, session, voucher..." style="flex:1;min-width:200px">
+        <select id="led-scope">
+          <option value="open" ${filterScope === "open" ? "selected" : ""}>Open Cycle Only</option>
+          <option value="closed" ${filterScope === "closed" ? "selected" : ""}>Closed / Archived</option>
+          <option value="all" ${filterScope === "all" ? "selected" : ""}>All Entries</option>
+        </select>
+        <select id="led-type">
+          <option value="all" ${filterType === "all" ? "selected" : ""}>All Types</option>
+          <option value="income" ${filterType === "income" ? "selected" : ""}>Collection</option>
+          <option value="expense" ${filterType === "expense" ? "selected" : ""}>Expense</option>
+          <option value="principal" ${filterType === "principal" ? "selected" : ""}>Handover</option>
+          <option value="change" ${filterType === "change" ? "selected" : ""}>Pending / Advance</option>
+          <option value="transfer" ${filterType === "transfer" ? "selected" : ""}>Transfer</option>
+        </select>
+        <select id="led-channel">
+          <option value="all" ${filterChannel === "all" ? "selected" : ""}>All Channels</option>
+          <option value="cash" ${filterChannel === "cash" ? "selected" : ""}>Hand Cash</option>
+          <option value="mobile" ${filterChannel === "mobile" ? "selected" : ""}>Mobile Banking</option>
+          <option value="bank" ${filterChannel === "bank" ? "selected" : ""}>Bank</option>
+        </select>
+      </div>
+
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr>
+              <th>Date</th>
+              <th>Type</th>
+              <th>Category / Detail</th>
+              <th>Channel</th>
+              <th>Session / Event</th>
+              <th class="num">Amount</th>
+              <th class="num">Actions</th>
+            </tr>
+          </thead>
+          <tbody>
+            ${filtered.length === 0 ? `<tr><td colspan="7" style="text-align:center;color:var(--text-dim);padding:24px">No matching entries found.</td></tr>` :
+              filtered.map(e => {
+                const isChangeOrHeld = e.type === "change" || e.type === "held";
+                const st = isChangeOrHeld ? changeStatus(e) : null;
+                const badgeCls = ["income", "expense", "principal", "change", "transfer"].includes(e.type) ? e.type : "change";
+                return `
+                  <tr>
+                    <td>${esc(e.date)}${e.closedId ? `<div style="font-size:0.7rem;color:var(--text-dim)">Closed</div>` : ""}</td>
+                    <td><span class="badge ${badgeCls}">${esc(typeLabels[e.type] || e.type)}</span></td>
+                    <td>
+                      <strong>${esc(e.category || e.holder || e.note || "—")}</strong>
+                      ${e.note && e.category ? `<div style="font-size:0.76rem;color:var(--text-soft)">${esc(e.note)}</div>` : ""}
+                      ${isChangeOrHeld ? `<div style="font-size:0.74rem;color:${st.outstanding > 0 ? "var(--amber)" : "var(--emerald)"}">${st.outstanding > 0 ? `Out: ${fmtMoney(st.outstanding)}` : "Settled ✔"}</div>` : ""}
+                    </td>
+                    <td>${esc(chLabels[e.channel] || e.channel)}${e.type === "transfer" ? ` → ${esc(chLabels[e.toChannel] || e.toChannel)}` : ""}</td>
+                    <td>${esc([e.session, e.event, e.voucherNo].filter(Boolean).join(" · ") || "—")}</td>
+                    <td class="num"><strong>${fmtMoney(e.amount)}</strong></td>
+                    <td class="num" style="white-space:nowrap">
+                      ${isChangeOrHeld && st.outstanding > 0 ? `<button class="btn sm primary" data-ret="${esc(e.id)}">Settle</button>` : ""}
+                      <button class="btn sm" data-edit="${esc(e.id)}">Edit</button>
+                      <button class="btn sm danger" data-del="${esc(e.id)}">✕</button>
+                    </td>
+                  </tr>
+                `;
+              }).join("")}
+          </tbody>
+        </table>
+      </div>
+    </div>
+  `;
+
+  document.getElementById("led-add").onclick = () => openEntryModal();
+  document.getElementById("led-search").oninput = e => { searchQuery = e.target.value; renderLedger(container); };
+  document.getElementById("led-scope").onchange = e => { filterScope = e.target.value; renderLedger(container); };
+  document.getElementById("led-type").onchange = e => { filterType = e.target.value; renderLedger(container); };
+  document.getElementById("led-channel").onchange = e => { filterChannel = e.target.value; renderLedger(container); };
+
+  container.querySelectorAll("[data-ret]").forEach(b => { b.onclick = () => openReturnModal(b.dataset.ret); });
+  container.querySelectorAll("[data-edit]").forEach(b => {
+    b.onclick = () => {
+      const tx = state.entries.find(x => x.id === b.dataset.edit);
+      if (tx) openEntryModal({}, tx);
+    };
+  });
+  container.querySelectorAll("[data-del]").forEach(b => {
+    b.onclick = () => {
+      const tx = state.entries.find(x => x.id === b.dataset.del);
+      if (!tx || !confirm(`Delete this ${tx.type} entry of ${fmtMoney(tx.amount)}?`)) return;
+      pushVersion(tx, "delete");
+      tx.deletedAt = new Date().toISOString();
+      tx.updatedAt = tx.deletedAt;
+      commit("Deleted entry", `${tx.type} ${fmtMoney(tx.amount)}`, board, { entityType: "transaction", entityId: tx.id });
+      showToast("Entry moved to trash");
+      renderLedger(container);
+    };
+  });
+}

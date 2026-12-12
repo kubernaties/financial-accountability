@@ -1,0 +1,5 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" role="img" aria-label="FAS">
+  <rect width="128" height="128" rx="28" fill="#0d1015"/>
+  <rect x="12" y="12" width="104" height="104" rx="20" fill="#13161f" stroke="#38bdf8" stroke-width="3"/>
+  <text x="64" y="78" text-anchor="middle" font-family="system-ui,sans-serif" font-size="42" font-weight="800" fill="#38bdf8">FAS</text>
+</svg>

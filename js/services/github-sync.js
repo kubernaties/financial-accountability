@@ -4,7 +4,7 @@
  * repository backups (`backups/studio-YYYY-MM-DD.json`), and portable `connection.json` profiles.
  */
 import { getPassphrase, open, rnd, seal, setPassphrase } from "./crypto.js";
-import { configure, fail, getFile, gh, putFile } from "./github-api.js";
+import { configure, fail, getFile, gh, listDir, putFile } from "./github-api.js";
 
 const KEY = "fas-gh-sync";
 const PASS = "fas-gh-pass";
@@ -63,6 +63,7 @@ export const info = () => ({
   branch: cfg.branch || "main",
   encrypt: cfg.encrypt !== false,
   lastSync: cfg.lastSync || null,
+  lastBackup: cfg.lastBackup || null,
   label: statusLabel(),
   status,
   connected: !!token,
@@ -107,9 +108,38 @@ async function push(sha) {
   if (cfg.backupDay !== day) {
     try {
       const bk = await putFile(`backups/studio-${day}.json`, body, null, `Daily backup ${day}`);
-      if (bk.conflict || bk.sha) { cfg.backupDay = day; save(); }
+      if (bk.conflict || bk.sha) { cfg.backupDay = day; cfg.lastBackup = new Date().toISOString(); save(); }
     } catch {}
   }
+}
+
+/**
+ * Saves a full, timestamped backup file into the GitHub repo (`backups/studio-<date>-<time>.json`).
+ * Backups live ONLY in the repo — nothing is downloaded to this device. Same encryption as the main sync file.
+ */
+export async function backupNow(reason = "Manual backup") {
+  if (!token) throw new Error("Unlock GitHub cloud sync first, then back up.");
+  const stamp = new Date().toISOString().slice(0, 19).replace(/[:T]/g, "-");
+  const path = `backups/studio-${stamp}.json`;
+  const res = await putFile(path, await pack(api.get()), null, `${reason} ${stamp}`);
+  if (res.conflict) throw new Error("A backup with this exact second already exists. Try again.");
+  cfg.lastBackup = new Date().toISOString();
+  save();
+  return path;
+}
+
+/** Newest-first list of backup files stored in the repo. */
+export async function listBackups() {
+  if (!token) throw new Error("Unlock GitHub cloud sync first.");
+  return (await listDir("backups")).filter(f => f.name.endsWith(".json")).sort((a, b) => b.name.localeCompare(a.name));
+}
+
+/** Downloads one backup from the repo and returns its decrypted state (does not apply it). */
+export async function loadBackup(path) {
+  if (!token) throw new Error("Unlock GitHub cloud sync first.");
+  const f = await getFile(path);
+  if (!f) throw new Error("Backup file not found in the repo.");
+  return unpack(f.text);
 }
 
 export async function syncNow(forceMode = "auto") {

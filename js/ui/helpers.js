@@ -60,6 +60,7 @@ export function buildCashVerifyCardHtml({ pool, title, colorClass, colorHex, sta
           </div>
         </div>
         <div class="cv-meta">Last checked: ${esc(checked)}</div>
+        ${status?.stale ? `<div class="cv-meta" style="color:#fcd34d">Entries moved ${fmtMoney(status.movedSince)} since this count — the result above is still true for that moment; recount for a fresh check.</div>` : ""}
       </div>
     </article>
   `;

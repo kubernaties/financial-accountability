@@ -62,3 +62,12 @@ export async function putFile(path, text, sha, msg) {
   if (!r.ok) throw await fail(r);
   return { sha: (await r.json()).content.sha };
 }
+
+/** Lists the files inside a repo folder (e.g. "backups"). Returns [] when the folder does not exist yet. */
+export async function listDir(path) {
+  const r = await gh(`/contents/${path}?ref=${encodeURIComponent(ctx().branch)}`);
+  if (r.status === 404) return [];
+  if (!r.ok) throw await fail(r);
+  const j = await r.json();
+  return Array.isArray(j) ? j.filter(f => f.type === "file").map(f => ({ name: f.name, path: f.path })) : [];
+}

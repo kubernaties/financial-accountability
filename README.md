@@ -2,6 +2,16 @@
 
 A static, zero-build web application for managing **Main** and **Fine** financial boards separately, with fully customizable functions, headings, formula cards, mobile banking transfers (bKash/Nagad/Rocket), daily voucher counting, full accountability closing & reset cycles, permanent history with version restore, and optional encrypted GitHub cloud sync.
 
+## Why this website exists
+
+A college staff member collects money (fees, fines, event money) on behalf of the institution and hands it to the principal. Money that passes through one person's hands can easily be questioned later — so this site is that person's **personal proof record** (in Bangladeshi Taka ৳).
+
+- Every taka collected, spent, held for someone, lent between pools, or handed over is recorded with a date, a channel (cash / bKash / bank) and a note.
+- **Main** money and **Fine** money are separate boards and are never mixed.
+- The dashboard counts physical cash against what the records say should be there, and the **Visual Money Flow & Accountability Map** shows exactly **where money is missing** (cash short, or a ledger gap).
+- Nothing is permanently deleted; every edit keeps a before/after history.
+- It only *records and checks*. It is not a bank or payment system and never moves real money.
+
 ## Customization (Manage Functions)
 
 Use the **⚙ Manage Functions** button in the top bar to:
@@ -20,11 +30,21 @@ Use the **⚙ Manage Functions** button in the top bar to:
 - Restore any earlier version of a function, heading, or transaction; restore creates a new history entry and keeps later history
 - Every edit stores before/after snapshots
 
+## Tracking every penny and every case
+
+- **Spending without recorded income is allowed.** If an expense, handover or give-out is bigger than the recorded balance, the app asks *where the money came from*: your own pocket, someone/other source, a forgotten income, or “source unknown”. Nothing is refused — the truth is recorded and shown on the Money Flow map.
+- **Cash count history:** every physical count is saved forever (expected vs counted vs difference). A count is never turned into a false shortage by entries recorded afterwards.
+- **Principal handovers** can carry *Received by* and a *Receipt / reference no.* as proof.
+- **⚖ Fine Cases:** one record per student fine; payments become Fine-board collection entries; only student + amount are needed (reason is optional).
+- Tests: `node --test tests/engine.test.mjs`
+
 ## Backup & Restore
 
-- **Settings & Backup** → Download Full JSON Backup (includes all data, custom settings, relationships, and history)
-- Restore validates the file, asks for confirmation, and **automatically downloads a fresh backup of the current database** before applying the restore
-- Existing local database is never deleted or recreated by feature updates; migrations are non-destructive
+- Backups are stored **only in your private GitHub repo** (folder `backups/`) — the app never downloads backup files to the device.
+- **Settings & Backup → ☁ Back up to GitHub now** saves a full timestamped backup; the first sync of each day also saves a daily backup automatically.
+- **↩ Restore from GitHub backup** lists the backups in the repo; before restoring, the current data is saved to GitHub as a safety backup.
+- Backups use the same optional AES-256-GCM encryption as cloud sync. The browser keeps one working copy so the app runs offline; that is not a backup.
+- Existing local data is never deleted by feature updates; migrations are non-destructive.
 
 ## Deploy on GitHub Pages
 
@@ -100,6 +120,7 @@ financial-accountability/
     └── ui/
         ├── dashboard.js        # App shell, top bar, board switcher, view router & KPI card dashboard renderer
         ├── money-flow.js      # Board-aware Visual Money Flow map (active board in centre, shows missing money)
+        ├── fine-cases.js      # Fine Cases register: per-student fine, payments (linked ledger entries), waivers with reason
         ├── ledger.js           # Transaction ledger table, filters, search, inline status/settlement actions
         ├── analytics.js        # "Where the money stands" breakdown, event/holder summaries, reconciliation panel
         ├── archive.js          # Closing cycles history, archived snapshots, soft-deleted item recovery view

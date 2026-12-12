@@ -115,10 +115,22 @@ function summaryHtml(lines) {
  * @param {object} p { board, metrics, recon, mainV, fineV, tempV, unpaidBorrows }
  * @returns {string} HTML for the whole section box
  */
-export function buildMoneyFlowHtml({ board, metrics, recon, mainV, fineV, tempV, unpaidBorrows }) {
+export function buildMoneyFlowHtml({ board, metrics, recon, mainV, fineV, tempV, unpaidBorrows, caseSummary }) {
   const lentFine = unpaidBorrows.filter(b => b.source === "fine").reduce((s, b) => s + b.amount, 0);
   const lentTemp = unpaidBorrows.filter(b => b.source !== "fine").reduce((s, b) => s + b.amount, 0);
   let svg, title, lines;
+  // Money that came from somewhere other than normal collections is drawn as its own source — never hidden inside "collected".
+  const own = metrics.ownMoneyIn || 0, recvd = metrics.receivedOtherIn || 0, unfunded = metrics.unfundedTotal || 0;
+  const extraSources = [];
+  if (own > 0) extraSources.push({ color: "green", label: "Own Pocket Added", value: fmtMoney(own), arrow: true });
+  if (recvd > 0) extraSources.push({ color: "purple", label: "Other Source In", value: fmtMoney(recvd), arrow: true });
+  const sourceLines = () => {
+    const out = [];
+    if (unfunded > 0) out.push({ tone: "bad", html: `<strong>${fmtMoney(unfunded)}</strong> was spent or handed over with <strong>no recorded money source</strong> — find where it came from (Ledger → “Source found”).` });
+    if (own > 0 || recvd > 0) out.push({ tone: "warn", html: `${fmtMoney(own + recvd)} here did not come from collections (own pocket ${fmtMoney(own)}, other sources ${fmtMoney(recvd)}). Keep proof of it.` });
+    return out;
+  };
+  const staleLine = v => v.stale ? [{ tone: "warn", html: `Entries moved <strong>${fmtMoney(v.movedSince)}</strong> since the last count — the count result still holds for that moment; recount for a fresh check.` }] : [];
 
   if (board === "fine") {
     title = "Fine Board — Money Flow & Where Money Is Missing";
@@ -139,14 +151,16 @@ export function buildMoneyFlowHtml({ board, metrics, recon, mainV, fineV, tempV,
       centerValue: "Expected " + fmtMoney(fineV.expected),
       centerSub: fineV.physical == null ? "not counted yet" : "Counted " + fmtMoney(fineV.physical),
       centerColor: "orange",
-      left: [{ color: "orange", label: "Fines Collected", value: fmtMoney(metrics.collection), arrow: true }],
+      left: [{ color: "orange", label: "Fines Collected", value: fmtMoney(metrics.collection - own - recvd), arrow: true }, ...extraSources],
       right
     });
 
     lines = [];
-    if (miss.short > 0) lines.push({ tone: "bad", html: `Physical Fine cash is <strong>${fmtMoney(miss.short)} short</strong> (expected ${fmtMoney(fineV.expected)}, counted ${fmtMoney(fineV.physical)}).` });
+    if (miss.short > 0) lines.push({ tone: "bad", html: `Physical Fine cash is <strong>${fmtMoney(miss.short)} short</strong> (expected ${fmtMoney(fineV.expectedAtCount ?? fineV.expected)} at the time of counting, counted ${fmtMoney(fineV.physical)}).` });
     if (miss.gap > 0) lines.push({ tone: "bad", html: `Fine ledger vs bKash/bank/cash channels has a <strong>${fmtMoney(miss.gap)} gap</strong> — a voucher or entry is probably missing.` });
     if (lentFine > 0) lines.push({ tone: "warn", html: `${fmtMoney(lentFine)} of Fine cash is with Main (unpaid) — not missing, but not in the Fine drawer.` });
+    lines.push(...sourceLines(), ...staleLine(fineV));
+    if (caseSummary && caseSummary.outstanding > 0) lines.push({ tone: "warn", html: `${caseSummary.unpaidCount} fine case(s) still unpaid: <strong>${fmtMoney(caseSummary.outstanding)}</strong> not yet collected (see ⚖ Fine Cases).` });
     if (!lines.length) lines.push(fineV.status === "unchecked"
       ? { tone: "warn", html: "Count the physical Fine cash below to check whether any money is missing." }
       : { tone: "ok", html: "Every taka of Fine money is accounted for." });
@@ -166,7 +180,8 @@ export function buildMoneyFlowHtml({ board, metrics, recon, mainV, fineV, tempV,
       centerColor: "sky",
       left: [
         { color: "orange", label: "Fine Cash", value: fmtMoney(fineV.expected), arrow: lentFine > 0, arrowLabel: "borrow " + fmtMoney(lentFine) },
-        { color: "purple", label: "Temporary", value: fmtMoney(tempV.expected), arrow: lentTemp > 0, arrowLabel: "borrow " + fmtMoney(lentTemp) }
+        { color: "purple", label: "Temporary", value: fmtMoney(tempV.expected), arrow: lentTemp > 0, arrowLabel: "borrow " + fmtMoney(lentTemp) },
+        ...extraSources
       ],
       right
     });
@@ -174,6 +189,7 @@ export function buildMoneyFlowHtml({ board, metrics, recon, mainV, fineV, tempV,
     lines = [];
     if (miss.short > 0) lines.push({ tone: "bad", html: `Physical Main cash is <strong>${fmtMoney(miss.short)} short</strong>.` });
     if (miss.gap > 0) lines.push({ tone: "bad", html: `Main ledger vs channels has a <strong>${fmtMoney(miss.gap)} gap</strong>.` });
+    lines.push(...sourceLines(), ...staleLine(mainV));
     if (!lines.length) lines.push(mainV.status === "unchecked"
       ? { tone: "warn", html: "Count the physical Main cash below to check whether any money is missing." }
       : { tone: "ok", html: "Every taka of Main money is accounted for." });

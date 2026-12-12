@@ -34,7 +34,7 @@ export function renderLedger(container) {
     if (filterType !== "all" && e.type !== filterType) return false;
     if (filterChannel !== "all" && e.channel !== filterChannel) return false;
     if (searchQuery) {
-      const hay = `${e.category} ${e.note} ${e.holder} ${e.owner} ${e.event} ${e.reason} ${e.session} ${e.voucherNo} ${e.date}`.toLowerCase();
+      const hay = `${e.category} ${e.note} ${e.holder} ${e.owner} ${e.event} ${e.reason} ${e.session} ${e.voucherNo} ${e.receiptNo || ""} ${e.receivedBy || ""} ${e.date}`.toLowerCase();
       if (!hay.includes(searchQuery.toLowerCase())) return false;
     }
     return true;
@@ -112,13 +112,16 @@ export function renderLedger(container) {
                     <td>
                       <strong>${esc(e.category || e.holder || e.note || "—")}</strong>
                       ${e.note && e.category ? `<div style="font-size:0.76rem;color:var(--text-soft)">${esc(e.note)}</div>` : ""}
+                      ${e.unfunded ? `<div style="font-size:0.74rem;color:#fca5a5">⚠ No recorded money source — find where this money came from</div>` : ""}
+                      ${e.fundSource ? `<div style="font-size:0.74rem;color:#7dd3fc">${e.fundSource === "own" ? "Own pocket" : "Other source"}</div>` : ""}
                       ${isChangeOrHeld ? `<div style="font-size:0.74rem;color:${st.outstanding > 0 ? "var(--amber)" : "var(--emerald)"}">${st.outstanding > 0 ? `Out: ${fmtMoney(st.outstanding)}` : "Settled ✔"}</div>` : ""}
                     </td>
                     <td>${esc(chLabels[e.channel] || e.channel)}${e.type === "transfer" ? ` → ${esc(chLabels[e.toChannel] || e.toChannel)}` : ""}</td>
-                    <td>${esc([e.session, e.event, e.voucherNo].filter(Boolean).join(" · ") || "—")}</td>
+                    <td>${esc([e.session, e.event, e.voucherNo, e.receiptNo && "Receipt " + e.receiptNo, e.receivedBy && "to " + e.receivedBy].filter(Boolean).join(" · ") || "—")}</td>
                     <td class="num"><strong>${fmtMoney(e.amount)}</strong></td>
                     <td class="num" style="white-space:nowrap">
                       ${isChangeOrHeld && st.outstanding > 0 ? `<button class="btn sm primary" data-ret="${esc(e.id)}">Settle</button>` : ""}
+                      ${e.unfunded ? `<button class="btn sm amber" data-fixsrc="${esc(e.id)}" title="Record where the money came from">Source found</button>` : ""}
                       <button class="btn sm" data-edit="${esc(e.id)}">Edit</button>
                       <button class="btn sm danger" data-del="${esc(e.id)}">✕</button>
                     </td>
@@ -153,6 +156,21 @@ export function renderLedger(container) {
     b.onclick = () => {
       const tx = state.entries.find(x => x.id === b.dataset.edit);
       if (tx) openEntryModal({}, tx);
+    };
+  });
+  // Clears the "unknown source" flag once the person has worked out where the money came from (kept in history).
+  container.querySelectorAll("[data-fixsrc]").forEach(b => {
+    b.onclick = () => {
+      const tx = state.entries.find(x => x.id === b.dataset.fixsrc);
+      if (!tx) return;
+      const src = (prompt("Where did this money come from? (this is saved on the entry)") || "").trim();
+      if (!src) return;
+      pushVersion(tx, "source-found");
+      tx.unfunded = false;
+      tx.note = [tx.note, `Source: ${src}`].filter(Boolean).join(" · ");
+      tx.updatedAt = new Date().toISOString();
+      commit("Source found", `${tx.type} ${fmtMoney(tx.amount)} ← ${src}`, board, { entityType: "transaction", entityId: tx.id });
+      renderLedger(container);
     };
   });
   container.querySelectorAll("[data-del]").forEach(b => {

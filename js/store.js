@@ -1,3 +1,13 @@
+/**
+ * Application state & persistence — the single source of truth for every entry, board, audit record and setting. *
+ * WHY THIS WEBSITE EXISTS (read this first)
+ * A college staff member collects money (fees, fines, event money) for the institution and hands it to the
+ * principal. This app is that person's PERSONAL PROOF RECORD in Bangladeshi Taka (৳): every taka collected, spent,
+ * held, lent or handed over is written down with date, channel (cash / bKash / bank) and a note, so the person can
+ * always show where every penny is — and exactly where money is missing, if any.
+ * Main money and Fine money are separate boards. Nothing is permanently deleted; every change is kept in history.
+ * Backups live only in the private GitHub repo (no local backup files).
+ */
 import * as Sync from "./services/github-sync.js";
 
 const STORAGE_KEY = "fas-studio-v2";
@@ -399,7 +409,9 @@ export function defaultState() {
       personal: { physical: null, checkedAt: null, note: "" }
     },
     // Cross-pool borrowings (Fine/Temp → Main) with unpaid tracking
-    crossPoolBorrows: []
+    crossPoolBorrows: [],
+    // Fine CASE register: one record per student fine (payments are Fine-board income entries with caseId)
+    fineCases: []
   };
 }
 
@@ -523,6 +535,9 @@ function sanitize(raw) {
         status: b.status || "UNPAID",
         ...b
       }))
+    : [];
+  s.fineCases = Array.isArray(raw.fineCases)
+    ? raw.fineCases.map(c => ({ deletedAt: null, waivedAt: null, ...c }))
     : [];
   return s;
 }
@@ -686,12 +701,19 @@ export function mergeRemoteState(remoteRaw) {
   state.personalExpenses = mergeById(state.personalExpenses || [], remote.personalExpenses || []);
   state.holdingPools = mergeById(state.holdingPools || [], remote.holdingPools || []);
   state.crossPoolBorrows = mergeById(state.crossPoolBorrows || [], remote.crossPoolBorrows || []);
+  state.fineCases = mergeById(state.fineCases || [], remote.fineCases || []);
   // Prefer newer cash verification timestamps
   for (const pool of ["main", "fine", "temporary", "personal"]) {
     const loc = state.cashVerifications?.[pool] || {};
     const rem = remote.cashVerifications?.[pool] || {};
+    // Count history is evidence: never lose a count — union both sides by timestamp, newest first.
+    const hist = new Map();
+    for (const h of [...(loc.history || []), ...(rem.history || [])]) hist.set(h.at, h);
+    const merged = [...hist.values()].sort((a, b) => b.at.localeCompare(a.at));
     if ((rem.checkedAt || "") > (loc.checkedAt || "")) {
-      state.cashVerifications[pool] = { ...loc, ...rem };
+      state.cashVerifications[pool] = { ...loc, ...rem, history: merged };
+    } else if (merged.length) {
+      state.cashVerifications[pool] = { ...loc, history: merged };
     }
   }
   state.sessions = [...new Set([...remote.sessions, ...state.sessions])];
@@ -738,37 +760,4 @@ export function activeHeadings(board = state.activeBoard) {
 /** Returns all headings (including soft-deleted/archived) for a board. */
 export function allHeadings(board = state.activeBoard) {
   return (state.headings || []).filter(h => h.board === board);
-}
-
-/** Serializes the full application database (Main + Fine boards, settings, history) as formatted JSON. */
-export function exportFullBackup() {
-  return JSON.stringify({
-    fasBackup: 1,
-    exportedAt: new Date().toISOString(),
-    state
-  }, null, 2);
-}
-
-/** Validates a JSON backup, downloads a safety snapshot of current local data first, and restores state. */
-export function importFullBackup(rawJson) {
-  let parsed;
-  try {
-    parsed = JSON.parse(rawJson);
-  } catch {
-    throw new Error("Invalid JSON backup file.");
-  }
-  const incoming = parsed?.state && typeof parsed.state === "object" ? parsed.state : parsed;
-  if (!incoming || !Array.isArray(incoming.entries) || !Array.isArray(incoming.functions)) {
-    throw new Error("Backup file is missing required ledger tables (entries/functions).");
-  }
-
-  try {
-    const blob = new Blob([exportFullBackup()], { type: "application/json" });
-    const a = document.createElement("a");
-    a.href = URL.createObjectURL(blob);
-    a.download = `pre-restore-safety-backup-${new Date().toISOString().slice(0, 10)}.json`;
-    a.click();
-  } catch {}
-
-  replaceAllState(incoming);
 }

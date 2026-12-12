@@ -11,7 +11,7 @@ import {
   activeHeadings,
   pushVersion, structuredCloneSafe
 } from "../store.js";
-import { changeStatus, fmtMoney } from "../engine.js";
+import { changeStatus, fmtMoney, computeBoardMetrics } from "../engine.js";
 import { esc, openModal, closeModal, showToast } from "./modal-core.js";
 
 /** Opens the modal for adding a new ledger transaction or editing an existing one. */
@@ -35,6 +35,13 @@ export function openEntryModal(preset = {}, existing = null) {
     <form id="entry-form">
       <div class="form-grid">
         <div class="field">
+          <label>Amount (৳)</label>
+          <input type="number" step="0.01" min="0.01" name="amount" required autofocus value="${esc(existing?.amount ?? "")}" placeholder="0.00">
+        </div>
+        <details class="field full" style="grid-column:1/-1">
+          <summary style="cursor:pointer;color:var(--text-soft);font-size:0.82rem">More options (function, heading, whose money) — optional</summary>
+          <div class="form-grid" style="margin-top:8px">
+        <div class="field">
           <label>Function</label>
           <select name="functionId" id="f-function">
             ${fns.map(f => `<option value="${esc(f.id)}" data-etype="${esc(f.entryType)}" data-ctarget="${esc(f.changeTarget || "")}" ${defaultFnId === f.id ? "selected" : ""}>${esc(f.name)}</option>`).join("")}
@@ -55,6 +62,8 @@ export function openEntryModal(preset = {}, existing = null) {
             ${(state.accounts || []).map(a => `<option value="${esc(a.name)}" ${existing?.owner === a.name ? "selected" : ""}>${esc(a.name)}</option>`).join("")}
           </select>
         </div>
+          </div>
+        </details>
         <div class="field">
           <label>Entry Type</label>
           <select name="type" id="f-type">
@@ -66,10 +75,6 @@ export function openEntryModal(preset = {}, existing = null) {
             ${existing?.type === "held" ? `<option value="held" selected>Hold (old entry)</option>` : ""}
             <option value="custom" ${type === "custom" ? "selected" : ""}>Custom / Tracking</option>
           </select>
-        </div>
-        <div class="field">
-          <label>Amount (৳)</label>
-          <input type="number" step="0.01" min="0.01" name="amount" required value="${esc(existing?.amount ?? "")}" placeholder="0.00">
         </div>
         <div class="field">
           <label>Date</label>
@@ -122,6 +127,16 @@ export function openEntryModal(preset = {}, existing = null) {
           <input type="text" name="voucherNo" value="${esc(existing?.voucherNo || "")}" placeholder="e.g. V-104">
         </div>
 
+        <!-- PROOF of handover: who at the institution received the money and any receipt/reference number. -->
+        <div class="field" id="wrap-received-by" style="display:none">
+          <label>Received by (Principal / office person)</label>
+          <input type="text" name="receivedBy" value="${esc(existing?.receivedBy || "")}" placeholder="e.g. Principal Sir, Accounts office">
+        </div>
+        <div class="field" id="wrap-receipt-no" style="display:none">
+          <label>Receipt / Reference No. (optional)</label>
+          <input type="text" name="receiptNo" value="${esc(existing?.receiptNo || "")}" placeholder="e.g. R-2026-045 or bKash TrxID">
+        </div>
+
         <div class="field" id="wrap-event">
           <label>Event / Occasion (optional)</label>
           <input list="event-list" name="event" value="${esc(existing?.event || preset.presetEvent || "")}" placeholder="e.g. Admission, Annual Sports, Exam…">
@@ -166,6 +181,8 @@ export function openEntryModal(preset = {}, existing = null) {
     document.getElementById("wrap-session").style.display = t === "income" ? "flex" : "none";
     document.getElementById("wrap-category").style.display = (t === "income" || t === "expense") ? "flex" : "none";
     document.getElementById("wrap-voucher").style.display = t === "expense" ? "flex" : "none";
+    document.getElementById("wrap-received-by").style.display = t === "principal" ? "flex" : "none";
+    document.getElementById("wrap-receipt-no").style.display = t === "principal" ? "flex" : "none";
     document.getElementById("wrap-source-channel").style.display = t === "principal" ? "flex" : "none";
     document.getElementById("wrap-to-channel").style.display = t === "transfer" ? "flex" : "none";
     document.getElementById("wrap-change-target").style.display = t === "change" ? "flex" : "none";
@@ -231,6 +248,14 @@ export function openEntryModal(preset = {}, existing = null) {
       return;
     }
 
+    /*
+     * WHY there is no hard "insufficient balance" block:
+     * In real life the person can spend or hand over money even when no collection is recorded — they may use their
+     * OWN pocket, receive money from someone, or simply forgot to record an income. Refusing would force wrong records.
+     * So the app never blocks; it asks WHERE the money came from and records the answer as a visible funding entry
+     * (fundSource "own"/"received"), or flags the entry `unfunded` so the Money Flow map shows it as unexplained.
+     */
+    const finishSave = fund => {
     // Remember new custom categories, events, reasons, or sessions
     if (t === "income" && cat && !state.feeCategories[board].includes(cat)) state.feeCategories[board].push(cat);
     if (t === "expense" && cat && !state.expenseCategories.includes(cat)) state.expenseCategories.push(cat);
@@ -253,6 +278,9 @@ export function openEntryModal(preset = {}, existing = null) {
       session: sess,
       category: (t === "income" || t === "expense") ? cat : "",
       voucherNo: (fd.get("voucherNo") || "").trim(),
+      receivedBy: t === "principal" ? (fd.get("receivedBy") || "").trim() : "",
+      receiptNo: t === "principal" ? (fd.get("receiptNo") || "").trim() : "",
+      unfunded: existing ? !!existing.unfunded : fund?.kind === "none",
       changeTarget: t === "change" ? (fd.get("changeTarget") || "student") : (existing?.changeTarget || null),
       settled: t === "change" ? (existing?.settled || false) : false,
       returns: existing?.returns || [],
@@ -285,6 +313,24 @@ export function openEntryModal(preset = {}, existing = null) {
       }
       showToast("Entry updated");
     } else {
+      // A funding entry makes the money's real origin visible instead of leaving a silent negative balance.
+      if (fund && (fund.kind === "own" || fund.kind === "received")) {
+        const nowIso = new Date().toISOString();
+        const fundRec = {
+          id: uid("TX"), board, type: "income", amount: Math.round(fund.gap * 100) / 100,
+          date: record.date, channel: fund.channel, sourceChannel: fund.channel, fromChannel: fund.channel, toChannel: "mobile",
+          session: "", category: fund.kind === "own" ? "Own money added" : "Received from other source",
+          voucherNo: "", changeTarget: null, settled: false, returns: [],
+          holder: fund.kind === "received" ? (fund.name || "") : "",
+          note: `Funding for ${record.type} ৳${record.amount}${fund.name ? " — from " + fund.name : ""}${record.note ? " (" + record.note + ")" : ""}`,
+          event: record.event || "", reason: "", functionId: null, headingId: null, owner: null,
+          fundSource: fund.kind, createdAt: nowIso, updatedAt: nowIso, closedId: null, deletedAt: null, versions: []
+        };
+        state.entries.unshift(fundRec);
+        commit("Added funding entry", `${fund.kind === "own" ? "Own money" : "Other source"} ৳${fundRec.amount} to cover ${record.type}`, board, {
+          entityType: "transaction", entityId: fundRec.id, after: structuredCloneSafe(fundRec)
+        });
+      }
       state.entries.unshift(record);
       commit("Added entry", `${record.type} ৳${record.amount} (${record.category || record.channel})`, board, {
         entityType: "transaction",
@@ -295,7 +341,55 @@ export function openEntryModal(preset = {}, existing = null) {
     }
     closeModal();
     window.dispatchEvent(new Event("fas-render"));
+    };
+
+    const needsFunds = !existing && (t === "expense" || t === "principal" || (t === "change" && (fd.get("changeTarget") || "") === "hold"));
+    if (needsFunds) {
+      const chKey = t === "principal" ? (fd.get("sourceChannel") || fd.get("channel")) : fd.get("channel");
+      const m = computeBoardMetrics(board);
+      const bal = chKey === "mobile" ? m.mobileBalance : chKey === "bank" ? m.bankBalance : m.cashInHand;
+      if (bal < amountNum) {
+        const gap = Math.round(Math.min(amountNum, amountNum - bal) * 100) / 100;
+        showFundingPanel({ gap, bal, chKey, board, finish: finishSave });
+        return;
+      }
+    }
+    finishSave(null);
   };
+}
+
+/**
+ * Inline panel (inside the entry form) asking where money came from when the recorded balance is too small.
+ * Keeps everything the user already typed; "Back" just removes the panel.
+ */
+function showFundingPanel({ gap, bal, chKey, board, finish }) {
+  const form = document.getElementById("entry-form");
+  if (!form || document.getElementById("fund-panel")) return;
+  const chLabel = { cash: "cash", mobile: "mobile banking", bank: "bank" }[chKey] || "cash";
+  const panel = document.createElement("div");
+  panel.id = "fund-panel";
+  panel.className = "section-box";
+  panel.style.cssText = "margin-top:12px;border-color:rgba(251,191,36,0.5)";
+  panel.innerHTML = `
+    <strong>This is ${fmtMoney(gap)} more than the recorded ${chLabel} balance (${fmtMoney(bal)}).</strong>
+    <div style="font-size:0.82rem;color:var(--text-soft);margin:4px 0 10px">Where did this money come from? Pick one so your record stays true.</div>
+    <div style="display:flex;flex-wrap:wrap;gap:8px">
+      <button type="button" class="btn emerald" id="fund-own">My own pocket</button>
+      <button type="button" class="btn sky" id="fund-recv">Someone gave it / other source</button>
+      <button type="button" class="btn" id="fund-forgot">I forgot to record an income</button>
+      <button type="button" class="btn amber" id="fund-none">Save anyway (source unknown)</button>
+      <button type="button" class="btn" id="fund-back">← Back</button>
+    </div>
+    <input type="text" id="fund-name" placeholder="Who gave it? (optional, for 'other source')" style="margin-top:10px;width:100%">
+    <div style="font-size:0.74rem;color:var(--text-dim);margin-top:6px">Money from the Fine or Temporary pool for Main? Use “⇄ Borrow / Payback” on the dashboard first.</div>`;
+  form.appendChild(panel);
+  const go = kind => finish({ kind, gap, channel: chKey, name: (document.getElementById("fund-name").value || "").trim() });
+  document.getElementById("fund-own").onclick = () => go("own");
+  document.getElementById("fund-recv").onclick = () => go("received");
+  document.getElementById("fund-none").onclick = () => go("none");
+  document.getElementById("fund-forgot").onclick = () => { closeModal(); openEntryModal({ presetType: "income" }); };
+  document.getElementById("fund-back").onclick = () => panel.remove();
+  void board;
 }
 
 /**

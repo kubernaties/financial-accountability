@@ -2,6 +2,9 @@
  * Core Financial Calculation & Reconciliation Engine
  * Computes board-isolated metrics, pending-return settlements, monthly/calendar summaries,
  * function dashboards, channel reconciliation, and custom formula evaluation.
+ *
+ * Purpose: these pure calculations are what prove "where is every penny" — they never change data, they only
+ * count it. See js/store.js for the full purpose of the website.
  */
 import { state, todayStr, activeFunctions, allFunctions } from "./store.js";
 
@@ -85,6 +88,8 @@ export function computeBoardMetrics(board) {
   const eventBreakdown = {};
   const evRow = name => (eventBreakdown[name || "General / No Event"] ||= { collection: 0, expenses: 0, givenOut: 0, stillToGetBack: 0 });
   let spentTotal = 0;
+  // Where money CAME FROM other than normal collections (own pocket / received from someone), and money spent with no known source.
+  let ownMoneyIn = 0, receivedOtherIn = 0, unfundedTotal = 0;
 
   // Portion of given-out advance money spent on work counts as a real board expense
   const applySpent = (e, st, ch) => {
@@ -123,8 +128,11 @@ export function computeBoardMetrics(board) {
     if (e.headingId) headingTotals[e.headingId] = (headingTotals[e.headingId] || 0) + amt;
     if (fn && fn.enabled === false && !isProtected) continue;
 
+    if (e.unfunded) unfundedTotal += amt;
     if (e.type === "income") {
       collection += amt;
+      if (e.fundSource === "own") ownMoneyIn += amt;
+      else if (e.fundSource === "received") receivedOtherIn += amt;
       if (ch === "cash") { collectionCash += amt; cashInHand += amt; }
       else if (ch === "mobile") { collectionMobile += amt; mobileBalance += amt; }
       else if (ch === "bank") { collectionBank += amt; bankBalance += amt; }
@@ -242,7 +250,8 @@ export function computeBoardMetrics(board) {
     remainingBalance: availableBalance,
     todayVouchers, totalVouchers, txCount: openEntries.length,
     sessionBreakdown, categoryBreakdown, functionTotals,
-    headingTotals, eventBreakdown, spentTotal
+    headingTotals, eventBreakdown, spentTotal,
+    ownMoneyIn, receivedOtherIn, unfundedTotal
   };
 }
 
@@ -638,32 +647,31 @@ export function expectedPhysicalCash(pool) {
   return 0;
 }
 
-/** Live status of physical vs expected for a pool. */
+/**
+ * Live status of physical vs expected for a pool.
+ *
+ * WHY a snapshot: a count is a photograph of one moment. If you count 2,700, then record a ৳300 expense afterwards,
+ * the expected cash drops by 300 too — it must NOT suddenly look like 300 is missing. So the difference is always
+ * "counted − expected AT THE MOMENT OF COUNTING" (expectedAtCount). `stale` tells the UI that entries were recorded
+ * after the count, so a fresh count is advisable. Old counts saved before this feature fall back to the live compare.
+ */
 export function cashVerifyStatus(pool) {
   const expected = expectedPhysicalCash(pool);
   const cv = state.cashVerifications?.[pool] || {};
   const physical = cv.physical == null ? null : Number(cv.physical);
   if (physical == null || Number.isNaN(physical)) {
-    return { expected, physical: null, diff: null, status: "unchecked", label: "Not verified yet", badge: "neutral" };
+    return { expected, physical: null, diff: null, status: "unchecked", label: "Not verified yet", badge: "neutral", stale: false, movedSince: 0, expectedAtCount: null };
   }
-  const diff = Math.round((physical - expected) * 100) / 100;
-  if (Math.abs(diff) < 0.005) {
-    return { expected, physical, diff: 0, status: "matched", label: "✓ MATCHED", badge: "ok" };
-  }
+  const base = cv.expectedAtCount == null ? expected : Number(cv.expectedAtCount);
+  const movedSince = Math.round((expected - base) * 100) / 100;
+  const stale = Math.abs(movedSince) >= 0.005;
+  const diff = Math.round((physical - base) * 100) / 100;
+  const common = { expected, physical, diff, stale, movedSince, expectedAtCount: base };
+  if (Math.abs(diff) < 0.005) return { ...common, diff: 0, status: "matched", label: "✓ MATCHED", badge: "ok" };
   if (diff < 0) {
-    return {
-      expected, physical, diff,
-      status: "short",
-      label: `⚠️ WARNING: SHORT BY ${fmtMoney(Math.abs(diff))}`,
-      badge: "danger"
-    };
+    return { ...common, status: "short", label: `⚠️ WARNING: SHORT BY ${fmtMoney(Math.abs(diff))}`, badge: "danger" };
   }
-  return {
-    expected, physical, diff,
-    status: "surplus",
-    label: `+${fmtMoney(diff)} SURPLUS`,
-    badge: "info"
-  };
+  return { ...common, status: "surplus", label: `+${fmtMoney(diff)} SURPLUS`, badge: "info" };
 }
 
 /** Unpaid cross-pool borrowings summary. */
@@ -727,4 +735,34 @@ export function computeDailyMapping(dateStr = todayStr()) {
     metricsMain: mainM,
     metricsFine: fineM
   };
+}
+
+/**
+ * Fine CASE register maths. A "case" is one student's fine (who, why, how much). Payments are NOT stored on the case:
+ * they are normal Fine-board income entries carrying `caseId`, so the ledger, cash count and map stay the single truth.
+ * paid = sum of those entries; balance = due − paid; a waived case has balance 0 but keeps its reason on record.
+ */
+export function fineCaseStatus(c) {
+  const paid = Math.round(state.entries
+    .filter(e => !e.deletedAt && e.caseId === c.id && e.type === "income")
+    .reduce((s, e) => s + (Number(e.amount) || 0), 0) * 100) / 100;
+  const due = Number(c.due) || 0;
+  const balance = Math.round((due - paid) * 100) / 100;
+  let status = "unpaid";
+  if (c.waivedAt) status = "waived";
+  else if (balance <= 0) status = "paid";
+  else if (paid > 0) status = "partial";
+  return { paid, due, balance, status, outstanding: c.waivedAt ? 0 : Math.max(0, balance) };
+}
+
+export function fineCaseSummary() {
+  const cases = (state.fineCases || []).filter(c => !c.deletedAt);
+  let due = 0, paid = 0, outstanding = 0, unpaidCount = 0;
+  for (const c of cases) {
+    const st = fineCaseStatus(c);
+    if (st.status !== "waived") { due += st.due; paid += st.paid; }
+    outstanding += st.outstanding;
+    if (st.outstanding > 0) unpaidCount += 1;
+  }
+  return { count: cases.length, due, paid, outstanding, unpaidCount };
 }

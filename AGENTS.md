@@ -2,6 +2,15 @@
 
 This file defines mandatory conventions for any AI assistant modifying **Financial Accountability Studio**.
 
+## 0. Purpose (do not lose sight of this)
+This site is a college staff member's personal proof record of money collected, spent and handed to the principal (৳). Every feature must help answer "where is every penny, and where is money missing?". Backups go only to the GitHub repo — never add local backup downloads.
+
+## 0b. Never block real life
+Spending/handing over with no recorded income must stay possible (own pocket, money received from someone, forgotten income). Ask for the source and record it (`fundSource` / `unfunded`) — do not refuse. Counts are snapshots (`expectedAtCount`) and must never be rewritten.
+
+## 0c. Keep it light
+Only the amount (and date, which defaults to today) is required to save an entry. Extra fields stay optional; do not add new mandatory inputs.
+
 ## 1. Multi-File Modular Structure (Never Single-File)
 - Never combine HTML, CSS, and JS into a single file or inline tags.
 - Keep zero build dependencies: plain ES2022+ native ES Modules (`import`/`export`) that run directly on GitHub Pages.
@@ -54,6 +63,7 @@ financial-accountability/
     └── ui/
         ├── dashboard.js        # App shell, top bar, board switcher, view router & KPI card dashboard renderer
         ├── money-flow.js      # Board-aware Visual Money Flow map (active board in centre, shows missing money)
+        ├── fine-cases.js      # Fine Cases register: per-student fine, payments (linked ledger entries), waivers with reason
         ├── ledger.js           # Transaction ledger table, filters, search, inline status/settlement actions
         ├── analytics.js        # "Where the money stands" breakdown, event/holder summaries, reconciliation panel
         ├── archive.js          # Closing cycles history, archived snapshots, soft-deleted item recovery view

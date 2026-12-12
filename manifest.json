@@ -1,5 +1,6 @@
 {
   "name": "Financial Accountability Studio",
+  "description": "Personal proof record of college money collected, spent and handed to the principal — shows where every penny is.",
   "short_name": "FinAccount",
   "start_url": "./",
   "scope": "./",

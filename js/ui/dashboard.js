@@ -5,12 +5,13 @@
  * universal 1-line "lighting on dark" inline quick-entry bar, and gated Customize Layout mode.
  */
 import { state, commit, escapeHtml, uid, todayStr } from "../store.js";
-import { computeBoardMetrics, computeMonthlyHistory, computeWeeklyHistory, computeReconciliation, evaluateFormula, interpolateSubtitle, fmtMoney, changeStatus, expectedPhysicalCash, cashVerifyStatus, unpaidCrossPoolBorrows, computeDailyMapping } from "../engine.js";
+import { computeBoardMetrics, computeMonthlyHistory, computeWeeklyHistory, computeReconciliation, evaluateFormula, interpolateSubtitle, fmtMoney, changeStatus, expectedPhysicalCash, cashVerifyStatus, unpaidCrossPoolBorrows, computeDailyMapping, fineCaseSummary } from "../engine.js";
 import { openFormulaCardModal, openEntryModal, openCloseAccountabilityModal, openReturnModal, openFunctionManagerModal, openFunctionDetailsModal, showToast } from "./modals.js";
 import { openModal, closeModal } from "./modal-core.js";
 import { formatDateWithDay, safeDomId, buildCashVerifyCardHtml, money } from "./helpers.js";
 
 import { buildMoneyFlowHtml } from "./money-flow.js";
+import { renderFineCases } from "./fine-cases.js";
 import { renderLedger } from "./ledger.js";
 import { renderAnalytics } from "./analytics.js";
 import { renderArchive } from "./archive.js";
@@ -72,6 +73,7 @@ export function renderApp() {
         <div class="view-tabs">
           <button type="button" class="view-tab ${activeTab === "dashboard" ? "active" : ""}" data-tab="dashboard">Dashboard</button>
           <button type="button" class="view-tab ${activeTab === "ledger" ? "active" : ""}" data-tab="ledger">Ledger</button>
+          <button type="button" class="view-tab ${activeTab === "fines" ? "active" : ""}" data-tab="fines" style="${activeTab === "fines" ? "border-color:rgba(245,158,11,0.45);color:#fbbf24" : ""}">⚖ Fine Cases</button>
           <button type="button" class="view-tab ${activeTab === "analytics" ? "active" : ""}" data-tab="analytics">Analytics &amp; Breakdown</button>
           <button type="button" class="view-tab ${activeTab === "archive" ? "active" : ""}" data-tab="archive">Closed Cycles &amp; Audit</button>
           <button type="button" class="view-tab ${activeTab === "personal" ? "active" : ""}" data-tab="personal" style="${activeTab === "personal" ? "border-color:rgba(56,189,248,0.45);color:#7dd3fc" : ""}">💳 Personal Money</button>
@@ -124,6 +126,7 @@ export function renderApp() {
 
   const viewRoot = document.getElementById("view-root");
   if (activeTab === "ledger") renderLedger(viewRoot);
+  else if (activeTab === "fines") renderFineCases(viewRoot);
   else if (activeTab === "analytics") renderAnalytics(viewRoot);
   else if (activeTab === "archive") renderArchive(viewRoot);
   else if (activeTab === "personal") renderPersonalDashboard(viewRoot);
@@ -283,10 +286,21 @@ export function renderDashboard(container) {
   }
   // Personal is intentionally NOT on college dashboard — isolated on Personal tab only
 
+  // Permanent count history for the active board's cash (newest first) — the proof trail of every physical count.
+  const histRows = (state.cashVerifications?.[board]?.history || []).slice(0, 15);
+  const countHistoryHtml = `
+    <details class="section-box count-history" style="margin-bottom:14px">
+      <summary style="cursor:pointer;font-weight:700">Count history — ${board === "fine" ? "Fine" : "Main"} cash (${(state.cashVerifications?.[board]?.history || []).length} counts)</summary>
+      ${histRows.length ? `<table class="ledger-table" style="margin-top:8px"><thead><tr><th>When</th><th class="num">Expected</th><th class="num">Counted</th><th class="num">Difference</th></tr></thead><tbody>
+        ${histRows.map(h => `<tr><td>${esc(new Date(h.at).toLocaleString())}</td><td class="num">${fmtMoney(h.expected)}</td><td class="num">${fmtMoney(h.physical)}</td><td class="num" style="color:${h.diff < 0 ? "#fca5a5" : h.diff > 0 ? "#7dd3fc" : "#6ee7b7"}">${h.diff === 0 ? "✓ matched" : fmtMoney(h.diff)}</td></tr>`).join("")}
+      </tbody></table>` : `<p style="margin:8px 0 0;font-size:0.84rem;color:var(--text-dim)">No counts saved yet. Count your cash and press Verify Cash — every count is kept here.</p>`}
+    </details>`;
+
   const verifyCardsHtml = `
     <div class="cash-verify-grid">
       ${orderedVerifyCards.join("")}
     </div>
+    ${countHistoryHtml}
   `;
 
   // Unpaid cross-pool borrowings list
@@ -325,7 +339,7 @@ export function renderDashboard(container) {
   `;
 
   // Visual money flow — active board sits in the middle (see money-flow.js)
-  const moneyFlowSvg = buildMoneyFlowHtml({ board, metrics, recon, mainV, fineV, tempV, unpaidBorrows });
+  const moneyFlowSvg = buildMoneyFlowHtml({ board, metrics, recon, mainV, fineV, tempV, unpaidBorrows, caseSummary: fineCaseSummary() });
 
   // People / IOUs section
   const holdEntries = state.entries.filter(
@@ -752,8 +766,15 @@ export function renderDashboard(container) {
       const val = money(input?.value);
       if (!state.cashVerifications) state.cashVerifications = {};
       if (!state.cashVerifications[pool]) state.cashVerifications[pool] = { physical: null, checkedAt: null, note: "" };
-      state.cashVerifications[pool].physical = val;
-      state.cashVerifications[pool].checkedAt = new Date().toISOString();
+      // Save the count as a permanent snapshot: what was counted, what the system expected at that moment, and the
+      // difference. History is never overwritten — it is the proof "I counted on this day and it matched / was short".
+      const cvRec = state.cashVerifications[pool];
+      const expectedNow = expectedPhysicalCash(pool);
+      const nowIso = new Date().toISOString();
+      cvRec.physical = val;
+      cvRec.checkedAt = nowIso;
+      cvRec.expectedAtCount = expectedNow;
+      (cvRec.history ||= []).unshift({ at: nowIso, physical: val, expected: expectedNow, diff: Math.round((val - expectedNow) * 100) / 100 });
       const boardForAudit = (pool === "main" || pool === "fine") ? pool : board;
       commit(`Verified physical cash (${pool})`, `${fmtMoney(val)} counted`, boardForAudit);
       const st = cashVerifyStatus(pool);

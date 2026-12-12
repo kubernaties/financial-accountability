@@ -1,9 +1,10 @@
 /**
  * Settings, Categories, Backup & Export View Renderer
- * Manages academic sessions, fee/expense categories, JSON backup import/export,
+ * Manages academic sessions, fee/expense categories, GitHub-repo backups (no local backup files),
  * and CSV exports for spreadsheet reconciliation.
  */
-import { state, commit, escapeHtml, exportFullBackup, importFullBackup } from "../store.js";
+import { state, commit, escapeHtml, replaceAllState } from "../store.js";
+import * as Sync from "../services/github-sync.js";
 import { openGitHubSyncModal, openFunctionManagerModal, showToast } from "./modals.js";
 
 const esc = escapeHtml;
@@ -27,6 +28,18 @@ export function renderSettings(container) {
   })();
 
   container.innerHTML = `
+    <div class="section-box purpose-box" style="margin-bottom:14px">
+      <div class="section-head"><h3 class="section-title">Why this website exists</h3></div>
+      <p style="margin:0 0 6px;font-size:0.86rem;line-height:1.55;color:var(--text-soft)">
+        This is a <strong>personal proof record</strong> kept by a college staff member who collects money
+        (fees, fines, event money) on behalf of the institution and hands it to the principal.
+        Its only goal is honest accountability: every taka collected, spent, held, lent or handed over is written down
+        with a date, a channel (cash / bKash / bank) and a note, so that at any time the person can show
+        <em>where every penny is</em> — and where money is missing, if any.
+        Main money and Fine money are kept completely separate. Nothing is ever permanently deleted; every change is kept in history.
+      </p>
+    </div>
+
     <div class="section-box" style="margin-bottom:14px">
       <div class="section-head">
         <h3 class="section-title">Data Health</h3>
@@ -42,7 +55,7 @@ export function renderSettings(container) {
         <div class="health-tile" style="grid-column:span 2"><span>Local storage</span><strong>${esc(lastSave)}</strong></div>
       </div>
       <p style="margin:10px 0 0;font-size:0.8rem;color:var(--text-soft)">
-        Tip: Download a JSON backup weekly. Soft-deletes never erase history — restore from <strong>Closed Cycles &amp; Audit</strong>.
+        Tip: Backups are saved in your GitHub repo (use “Back up to GitHub now” below), not on this device. Soft-deletes never erase history — restore from <strong>Closed Cycles &amp; Audit</strong>.
         Shortcuts: <kbd>Ctrl</kbd>+<kbd>K</kbd> focus amount · <kbd>Ctrl</kbd>+<kbd>S</kbd> save locally.
       </p>
     </div>
@@ -92,12 +105,14 @@ export function renderSettings(container) {
       <div style="display:flex;flex-wrap:wrap;gap:10px;align-items:center">
         <button class="btn primary" id="set-gh">☁ Configure GitHub Cloud Sync</button>
         <button class="btn" id="set-fns">⚙ Manage Functions & Headings</button>
-        <button class="btn" id="set-exp-json">⬇ Download Full JSON Backup</button>
+        <button class="btn emerald" id="set-gh-backup">☁ Back up to GitHub now</button>
+        <button class="btn" id="set-gh-list">↩ Restore from GitHub backup</button>
         <button class="btn" id="set-exp-csv">⬇ Export ${board.toUpperCase()} Ledger CSV</button>
-        <label class="btn" style="cursor:pointer">
-          ⬆ Restore JSON Backup
-          <input type="file" id="set-imp-json" accept="application/json" style="display:none">
-        </label>
+      </div>
+      <p id="set-gh-note" style="margin:10px 0 0;font-size:0.8rem;color:var(--text-dim)">
+        ${(() => { const i = Sync.info(); return i.repo ? `Backups go to <strong>${esc(i.repo)}</strong> /backups. Last backup: ${i.lastBackup ? esc(new Date(i.lastBackup).toLocaleString()) : "none yet"}.` : "Configure GitHub Cloud Sync first — backups are stored only in your GitHub repo."; })()}
+      </p>
+      <div id="set-gh-restore" style="margin-top:10px"></div>
       </div>
     </div>
   `;
@@ -139,13 +154,49 @@ export function renderSettings(container) {
   document.getElementById("set-gh").onclick = () => openGitHubSyncModal();
   document.getElementById("set-fns").onclick = () => openFunctionManagerModal(board);
 
-  document.getElementById("set-exp-json").onclick = () => {
-    const blob = new Blob([exportFullBackup()], { type: "application/json" });
-    const a = document.createElement("a");
-    a.href = URL.createObjectURL(blob);
-    a.download = `accountability-backup-${new Date().toISOString().slice(0, 10)}.json`;
-    a.click();
-    showToast("JSON backup downloaded");
+  document.getElementById("set-gh-backup").onclick = async e => {
+    e.target.disabled = true;
+    try {
+      const path = await Sync.backupNow("Manual backup");
+      showToast("Backed up to GitHub: " + path);
+      renderSettings(container);
+    } catch (err) {
+      showToast(err.message, "error");
+      e.target.disabled = false;
+    }
+  };
+
+  document.getElementById("set-gh-list").onclick = async () => {
+    const box = document.getElementById("set-gh-restore");
+    box.textContent = "Loading backups from GitHub…";
+    try {
+      const files = await Sync.listBackups();
+      if (!files.length) { box.textContent = "No backups found in the repo yet."; return; }
+      box.innerHTML = `
+        <div style="display:flex;flex-wrap:wrap;gap:8px;align-items:center">
+          <select id="set-gh-pick">${files.slice(0, 60).map(f => `<option value="${esc(f.path)}">${esc(f.name.replace(/^studio-|\.json$/g, ""))}</option>`).join("")}</select>
+          <button class="btn danger sm" id="set-gh-do">Restore this backup</button>
+        </div>
+        <span style="font-size:0.76rem;color:var(--text-dim)">A safety backup of your current data is saved to GitHub first.</span>`;
+      document.getElementById("set-gh-do").onclick = async () => {
+        const path = document.getElementById("set-gh-pick").value;
+        if (!confirm("Replace ALL current data with this backup? A safety backup of the current data will be saved to GitHub first.")) return;
+        try {
+          const restored = await Sync.loadBackup(path);
+          if (!restored || !Array.isArray(restored.entries) || !Array.isArray(restored.functions)) throw new Error("That backup is missing ledger tables.");
+          await Sync.backupNow("Safety backup before restore");
+          replaceAllState(restored);
+          await Sync.syncNow("push");
+          showToast("Backup restored from GitHub");
+          window.dispatchEvent(new Event("fas-render"));
+        } catch (err) {
+          showToast(err.message, "error");
+        }
+      };
+    } catch (err) {
+      box.textContent = "";
+      showToast(err.message, "error");
+    }
   };
 
   document.getElementById("set-exp-csv").onclick = () => {
@@ -161,18 +212,5 @@ export function renderSettings(container) {
     a.download = `${board}-ledger-${new Date().toISOString().slice(0, 10)}.csv`;
     a.click();
     showToast("CSV exported");
-  };
-
-  document.getElementById("set-imp-json").onchange = async e => {
-    const file = e.target.files?.[0];
-    if (!file) return;
-    try {
-      const txt = await file.text();
-      importFullBackup(txt);
-      showToast("Backup restored successfully!");
-      window.dispatchEvent(new Event("fas-render"));
-    } catch (err) {
-      showToast(err.message, "error");
-    }
   };
 }

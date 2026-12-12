@@ -1,6 +1,13 @@
 /**
  * Application Bootstrapper
- * Service Worker, GitHub Sync, UI shell, offline awareness, global safety net.
+ * Service Worker, GitHub Sync, UI shell, offline awareness, global safety net. *
+ * WHY THIS WEBSITE EXISTS (read this first)
+ * A college staff member collects money (fees, fines, event money) for the institution and hands it to the
+ * principal. This app is that person's PERSONAL PROOF RECORD in Bangladeshi Taka (৳): every taka collected, spent,
+ * held, lent or handed over is written down with date, channel (cash / bKash / bank) and a note, so the person can
+ * always show where every penny is — and exactly where money is missing, if any.
+ * Main money and Fine money are separate boards. Nothing is permanently deleted; every change is kept in history.
+ * Backups live only in the private GitHub repo (no local backup files).
  */
 import { state, saveLocal, mergeRemoteState } from "./store.js";
 import { renderApp } from "./ui/dashboard.js";

@@ -568,12 +568,71 @@ export function evaluateFormula(expr, metrics) {
   if (!/^[0-9+\-*/%.()\s]+$/.test(replaced)) {
     throw new Error("Invalid formula syntax or unknown variable");
   }
+  let pos = 0;
+  const skip = () => { while (/\s/.test(replaced[pos] || "")) pos++; };
+  const number = () => {
+    skip();
+    const match = replaced.slice(pos).match(/^(?:\d+(?:\.\d*)?|\.\d+)/);
+    if (!match) return null;
+    pos += match[0].length;
+    return Number(match[0]);
+  };
+  const primary = () => {
+    skip();
+    if (replaced[pos] === "(") {
+      pos++;
+      const value = expression();
+      skip();
+      if (replaced[pos] !== ")") throw new Error("Could not calculate formula");
+      pos++;
+      return value;
+    }
+    const value = number();
+    if (value == null) throw new Error("Could not calculate formula");
+    return value;
+  };
+  const unary = () => {
+    skip();
+    if (replaced[pos] === "+" || replaced[pos] === "-") {
+      const sign = replaced[pos++] === "-" ? -1 : 1;
+      return sign * unary();
+    }
+    return primary();
+  };
+  const term = () => {
+    let value = unary();
+    while (true) {
+      skip();
+      const op = replaced[pos];
+      if (op !== "*" && op !== "/" && op !== "%") break;
+      pos++;
+      const right = unary();
+      if ((op === "/" || op === "%") && right === 0) throw new Error("Could not calculate formula");
+      value = op === "*" ? value * right : op === "/" ? value / right : value % right;
+    }
+    return value;
+  };
+  const expression = () => {
+    let value = term();
+    while (true) {
+      skip();
+      const op = replaced[pos];
+      if (op !== "+" && op !== "-") break;
+      pos++;
+      const right = term();
+      value = op === "+" ? value + right : value - right;
+    }
+    return value;
+  };
   try {
-    const result = Function(`"use strict"; return (${replaced});`)();
-    if (typeof result !== "number" || !Number.isFinite(result)) return 0;
+    const result = expression();
+    skip();
+    if (pos !== replaced.length || !Number.isFinite(result)) throw new Error("Could not calculate formula");
     return result;
-  } catch {
-    throw new Error("Could not calculate formula");
+  } catch (e) {
+    throw e instanceof Error && e.message === "Could not calculate formula"
+      ? e
+      : new Error("Could not calculate formula");
   }
 }
 
@@ -658,11 +717,13 @@ export function expectedPhysicalCash(pool) {
 export function cashVerifyStatus(pool) {
   const expected = expectedPhysicalCash(pool);
   const cv = state.cashVerifications?.[pool] || {};
-  const physical = cv.physical == null ? null : Number(cv.physical);
+  const physicalRaw = cv.physical == null ? null : Number(cv.physical);
+  const physical = physicalRaw != null && Number.isFinite(physicalRaw) ? physicalRaw : null;
   if (physical == null || Number.isNaN(physical)) {
     return { expected, physical: null, diff: null, status: "unchecked", label: "Not verified yet", badge: "neutral", stale: false, movedSince: 0, expectedAtCount: null };
   }
-  const base = cv.expectedAtCount == null ? expected : Number(cv.expectedAtCount);
+  const savedExpected = cv.expectedAtCount == null ? null : Number(cv.expectedAtCount);
+  const base = savedExpected != null && Number.isFinite(savedExpected) ? savedExpected : expected;
   const movedSince = Math.round((expected - base) * 100) / 100;
   const stale = Math.abs(movedSince) >= 0.005;
   const diff = Math.round((physical - base) * 100) / 100;
@@ -747,7 +808,7 @@ export function fineCaseStatus(c) {
     .filter(e => !e.deletedAt && e.caseId === c.id && e.type === "income")
     .reduce((s, e) => s + (Number(e.amount) || 0), 0) * 100) / 100;
   const due = Number(c.due) || 0;
-  const balance = Math.round((due - paid) * 100) / 100;
+  const balance = Math.round(Math.max(0, due - paid) * 100) / 100;
   let status = "unpaid";
   if (c.waivedAt) status = "waived";
   else if (balance <= 0) status = "paid";

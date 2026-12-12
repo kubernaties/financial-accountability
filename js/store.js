@@ -494,7 +494,8 @@ function sanitize(raw) {
   s.entries = Array.isArray(raw.entries) ? raw.entries.map(e => ({
     deletedAt: null,
     versions: Array.isArray(e.versions) ? e.versions : [],
-    ...e
+    ...e,
+    amount: Number.isFinite(Number(e.amount)) ? Math.round(Math.max(0, Number(e.amount)) * 100) / 100 : 0
   })) : [];
   s.closings = Array.isArray(raw.closings) ? raw.closings : [];
   s.audit = Array.isArray(raw.audit) ? raw.audit : [];
@@ -556,8 +557,13 @@ export const state = loadState();
 export function saveLocal() {
   try {
     localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
+    return true;
   } catch (e) {
     console.error("Failed to save locally", e);
+    if (typeof window !== "undefined") {
+      window.dispatchEvent(new CustomEvent("fas-storage-error", { detail: e }));
+    }
+    return false;
   }
 }
 
@@ -702,8 +708,28 @@ export function mergeRemoteState(remoteRaw) {
   state.holdingPools = mergeById(state.holdingPools || [], remote.holdingPools || []);
   state.crossPoolBorrows = mergeById(state.crossPoolBorrows || [], remote.crossPoolBorrows || []);
   state.fineCases = mergeById(state.fineCases || [], remote.fineCases || []);
+  state.accounts = mergeById(state.accounts || [], remote.accounts || []);
+  for (const boardName of ["main", "fine"]) {
+    const localBoard = state.boards[boardName] || { carry: {}, cards: [], quickActions: [] };
+    const remoteBoard = remote.boards?.[boardName] || { carry: {}, cards: [], quickActions: [] };
+    const mergeIdList = (localList, remoteList) => {
+      const map = new Map();
+      for (const item of remoteList || []) if (item?.id) map.set(item.id, item);
+      for (const item of localList || []) if (item?.id) map.set(item.id, item);
+      return [...map.values()];
+    };
+    state.boards[boardName] = {
+      carry: { ...(remoteBoard.carry || {}), ...(localBoard.carry || {}) },
+      cards: mergeIdList(localBoard.cards, remoteBoard.cards),
+      quickActions: mergeIdList(localBoard.quickActions, remoteBoard.quickActions)
+    };
+  }
   // Prefer newer cash verification timestamps
-  for (const pool of ["main", "fine", "temporary", "personal"]) {
+  for (const pool of new Set([
+    "main", "fine", "temporary", "personal",
+    ...Object.keys(state.cashVerifications || {}),
+    ...Object.keys(remote.cashVerifications || {})
+  ])) {
     const loc = state.cashVerifications?.[pool] || {};
     const rem = remote.cashVerifications?.[pool] || {};
     // Count history is evidence: never lose a count — union both sides by timestamp, newest first.
@@ -728,10 +754,6 @@ export function mergeRemoteState(remoteRaw) {
   state.expenseCategories = [...new Set([...remote.expenseCategories, ...state.expenseCategories])];
   state.events = [...new Set([...(remote.events || []), ...(state.events || [])])];
   state.reasons = [...new Set([...(remote.reasons || []), ...(state.reasons || [])])];
-
-  if (state.entries.length === remote.entries.length && !localHadNewer) {
-    state.boards = remote.boards;
-  }
 
   saveLocal();
   return localHadNewer;

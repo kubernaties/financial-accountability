@@ -262,7 +262,7 @@ function openNewPoolModal(container) {
         </div>
         <div class="field">
           <label>Start Date</label>
-          <input type="date" name="date" required value="${todayStr()}">
+          <input type="date" name="date" value="${todayStr()}">
         </div>
         <div class="field">
           <label>Initial Amount Held (optional, ৳)</label>
@@ -294,7 +294,7 @@ function openNewPoolModal(container) {
         id: uid("HPI"),
         kind: "in",
         amount: initAmt,
-        date: fd.get("date"),
+        date: (fd.get("date") || "").trim() || todayStr(),
         person: (fd.get("initialPerson") || "").trim() || "Initial Deposit",
         channel: "Hand Cash",
         note: "Opening balance",
@@ -306,7 +306,7 @@ function openNewPoolModal(container) {
       id: uid("POOL"),
       title,
       purpose: (fd.get("purpose") || "").trim(),
-      date: fd.get("date"),
+      date: (fd.get("date") || "").trim() || todayStr(),
       items,
       closedAt: null,
       deletedAt: null,
@@ -341,7 +341,7 @@ function openPoolItemModal(poolId, kind, container) {
         </div>
         <div class="field">
           <label>Date</label>
-          <input type="date" name="date" required value="${todayStr()}">
+          <input type="date" name="date" value="${todayStr()}">
         </div>
         <div class="field">
           <label>${isOut ? "Paid To / Spent On" : "Received From (Person / Group)"}</label>
@@ -381,7 +381,7 @@ function openPoolItemModal(poolId, kind, container) {
       id: uid("HPI"),
       kind: isOut ? "out" : "in",
       amount: amt,
-      date: fd.get("date"),
+      date: (fd.get("date") || "").trim() || todayStr(),
       person: (fd.get("person") || "").trim(),
       channel: fd.get("channel") || "Hand Cash",
       note: (fd.get("note") || "").trim(),

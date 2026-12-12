@@ -98,6 +98,7 @@ financial-accountability/
 ├── .nojekyll                   # Prevents Jekyll processing on GitHub Pages
 ├── index.html                  # App shell: mounts #app, #modal-root, #toast-root, #xmas-layer; loads CSS + js/app.js
 ├── manifest.json               # PWA web app manifest (app name, theme colors, SVG icon reference)
+├── connection.json             # Optional portable sync profile; safe empty template
 ├── service-worker.js           # Network-first offline PWA service worker (caches all CSS/JS modules, v7)
 ├── README.md                   # User guide, deployment steps, folder tree map, and architecture rules
 ├── AGENTS.md                   # Mandatory rules for AI coding assistants working on this repository

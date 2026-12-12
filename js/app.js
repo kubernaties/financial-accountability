@@ -48,6 +48,10 @@ function ensureNetBanner() {
 }
 window.addEventListener("online", () => {
   ensureNetBanner();
+
+  window.addEventListener("fas-storage-error", () => {
+    showToast("Device storage is full or unavailable — changes may not survive a reload", "error");
+  });
   showToast("Back online", "success");
   renderApp();
 });

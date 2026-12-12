@@ -46,7 +46,7 @@ export function renderFineCases(container) {
         <span class="pill rose">Still unpaid: ${fmtMoney(sum.outstanding)} (${sum.unpaidCount} cases)</span>
       </div>
       <form id="fc-add" class="form-grid" style="margin-bottom:12px">
-        <div class="field"><label>Date</label><input type="date" name="date" required value="${esc(todayStr())}"></div>
+        <div class="field"><label>Date</label><input type="date" name="date" value="${esc(todayStr())}"></div>
         <div class="field"><label>Student name</label><input type="text" name="student" required placeholder="Student name"></div>
         <div class="field"><label>Student ID / Roll (optional)</label><input type="text" name="studentId" placeholder="e.g. 2026-114"></div>
         <div class="field"><label>Reason</label><input list="fc-reasons" name="reason" value="Absent" placeholder="Absent, Dress issue… (optional)"><datalist id="fc-reasons"><option value="Absent"><option value="Dress issue"><option value="Late"><option value="Damage"><option value="Other"></datalist></div>
@@ -101,7 +101,7 @@ export function renderFineCases(container) {
     if (!(due > 0)) { showToast("Enter a fine amount greater than 0", "error"); return; }
     const now = new Date().toISOString();
     const rec = {
-      id: uid("FC"), date: fd.get("date"), student: String(fd.get("student")).trim(), studentId: String(fd.get("studentId") || "").trim(),
+      id: uid("FC"), date: (fd.get("date") || "").trim() || todayStr(), student: String(fd.get("student")).trim(), studentId: String(fd.get("studentId") || "").trim(),
       reason: String(fd.get("reason") || "").trim(), due, note: String(fd.get("note") || "").trim(),
       waivedAt: null, waiveReason: "", createdAt: now, updatedAt: now, deletedAt: null
     };
@@ -154,7 +154,7 @@ function openPayModal(caseId, container) {
     <p style="margin:0 0 10px;font-size:0.84rem;color:var(--text-soft)">${esc(c.reason)} · Fine ${fmtMoney(st.due)} · Paid ${fmtMoney(st.paid)} · Left ${fmtMoney(st.outstanding)}</p>
     <form id="fcp-form" class="form-grid">
       <div class="field"><label>Amount received (৳)</label><input type="number" step="0.01" min="0.01" name="amount" required value="${st.outstanding}"></div>
-      <div class="field"><label>Date</label><input type="date" name="date" required value="${esc(todayStr())}"></div>
+      <div class="field"><label>Date</label><input type="date" name="date" value="${esc(todayStr())}"></div>
       <div class="field"><label>Channel</label>
         <select name="channel"><option value="cash">Hand Cash</option><option value="mobile">Mobile Banking</option><option value="bank">Bank Account</option></select></div>
       <div class="field"><label>Trx ID / note (optional)</label><input type="text" name="note" placeholder="bKash TrxID, who paid…"></div>
@@ -171,7 +171,7 @@ function openPayModal(caseId, container) {
     const now = new Date().toISOString();
     const ch = fd.get("channel");
     const entry = {
-      id: uid("TX"), board: "fine", type: "income", amount, date: fd.get("date"),
+      id: uid("TX"), board: "fine", type: "income", amount, date: (fd.get("date") || "").trim() || todayStr(),
       channel: ch, sourceChannel: ch, fromChannel: ch, toChannel: "mobile",
       session: "", category: "Fine", voucherNo: "", changeTarget: null, settled: false, returns: [],
       holder: "", note: [`${c.student}${c.studentId ? " (" + c.studentId + ")" : ""} — ${c.reason}`, String(fd.get("note") || "").trim()].filter(Boolean).join(" · "),

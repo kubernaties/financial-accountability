@@ -26,7 +26,10 @@ export function showToast(msg, type = "info") {
 
 /** Renders HTML content inside a centered modal backdrop and binds backdrop click dismissal. */
 export function openModal(html) {
-  root().innerHTML = `<div class="modal-backdrop" id="mb-close"><div class="modal-card">${html}</div></div>`;
+  root().innerHTML = `<div class="modal-backdrop" id="mb-close"><div class="modal-card" role="dialog" aria-modal="true">${html}</div></div>`;
+  const card = root().querySelector(".modal-card");
+  const focusTarget = card?.querySelector("[autofocus], input, select, textarea, button");
+  setTimeout(() => focusTarget?.focus(), 0);
   document.getElementById("mb-close").addEventListener("click", e => {
     if (e.target.id === "mb-close") closeModal();
   });

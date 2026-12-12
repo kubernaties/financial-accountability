@@ -36,7 +36,7 @@ export function openEntryModal(preset = {}, existing = null) {
       <div class="form-grid">
         <div class="field">
           <label>Amount (৳)</label>
-          <input type="number" step="0.01" min="0.01" name="amount" required autofocus value="${esc(existing?.amount ?? "")}" placeholder="0.00">
+          <input type="number" step="0.01" min="0.01" name="amount" required autofocus value="${esc(existing?.amount ?? preset.presetAmount ?? "")}" placeholder="0.00">
         </div>
         <details class="field full" style="grid-column:1/-1">
           <summary style="cursor:pointer;color:var(--text-soft);font-size:0.82rem">More options (function, heading, whose money) — optional</summary>
@@ -78,7 +78,7 @@ export function openEntryModal(preset = {}, existing = null) {
         </div>
         <div class="field">
           <label>Date</label>
-          <input type="date" name="date" required value="${esc(existing?.date || todayStr())}">
+          <input type="date" name="date" value="${esc(existing?.date || todayStr())}">
         </div>
         <div class="field" id="wrap-channel">
           <label id="lbl-channel">Payment / Receiving Channel</label>
@@ -165,7 +165,7 @@ export function openEntryModal(preset = {}, existing = null) {
 
         <div class="field full">
           <label>Student / Payee / Note</label>
-          <input type="text" name="note" value="${esc(existing?.note || "")}" placeholder="Student name, ID, mobile trx ID, or voucher detail">
+          <input type="text" name="note" value="${esc(existing?.note || preset.presetNote || "")}" placeholder="Student name, ID, mobile trx ID, or voucher detail">
         </div>
       </div>
       <div style="display:flex;justify-content:flex-end;gap:8px;margin-top:12px">
@@ -270,7 +270,7 @@ export function openEntryModal(preset = {}, existing = null) {
       board,
       type: t,
       amount: Math.round(amountNum * 100) / 100,
-      date: fd.get("date"),
+      date: (fd.get("date") || "").trim() || todayStr(),
       channel: fd.get("channel"),
       sourceChannel: t === "principal" ? (fd.get("sourceChannel") || fd.get("channel")) : fd.get("channel"),
       fromChannel: fd.get("channel"),
@@ -435,7 +435,7 @@ export function openReturnModal(txId) {
         </div>` : ""}
         <div class="field">
           <label>Date</label>
-          <input type="date" name="date" required value="${todayStr()}">
+          <input type="date" name="date" value="${todayStr()}">
         </div>
         ${isHold ? `
         <div class="field">
@@ -511,7 +511,7 @@ export function openReturnModal(txId) {
     }
 
     const note = (fd.get("note") || "").trim();
-    const common = { date: fd.get("date"), note, at: new Date().toISOString() };
+    const common = { date: (fd.get("date") || "").trim() || todayStr(), note, at: new Date().toISOString() };
     if (back > 0) tx.returns.push({ id: uid("RET"), kind: "returned", amount: back, channel: isHold ? fd.get("channel") : (tx.channel || "cash"), ...common });
     if (spent > 0) tx.returns.push({ id: uid("RET"), kind: "spent", amount: spent, channel: tx.channel || "cash", ...common });
 

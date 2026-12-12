@@ -39,3 +39,28 @@ test("fine case balance comes from linked collection entries; waived has nothing
   c.waivedAt = "2026-12-02";
   assert.equal(E.fineCaseStatus(c).outstanding, 0);
 });
+
+test("an invalid saved cash count does not produce NaN differences", () => {
+  state.entries = [];
+  state.cashVerifications.main = { physical: "not-a-number", checkedAt: "2026-12-12", expectedAtCount: "bad", history: [] };
+  const status = E.cashVerifyStatus("main");
+  assert.equal(status.status, "unchecked");
+  assert.equal(status.physical, null);
+  assert.equal(status.diff, null);
+});
+
+test("fine overpayment never leaves a negative outstanding balance", () => {
+  state.entries = [entry({ board: "fine", amount: 250, caseId: "FC-over" })];
+  const c = { id: "FC-over", due: 200, waivedAt: null, deletedAt: null };
+  const status = E.fineCaseStatus(c);
+  assert.equal(status.paid, 250);
+  assert.equal(status.balance, 0);
+  assert.equal(status.status, "paid");
+  assert.equal(status.outstanding, 0);
+});
+
+test("formula evaluation supports arithmetic without executing JavaScript", () => {
+  assert.equal(E.evaluateFormula("(collection - expenses) * 2 + 10", { collection: 500, expenses: 200 }), 610);
+  assert.equal(E.evaluateFormula("mobileBalance / 2", { mobileBalance: 300 }), 150);
+  assert.throws(() => E.evaluateFormula("collection + unknown", { collection: 500 }), /Invalid formula syntax|Could not calculate/);
+});

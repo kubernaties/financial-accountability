@@ -202,9 +202,14 @@ export function renderSettings(container) {
   document.getElementById("set-exp-csv").onclick = () => {
     const rows = state.entries.filter(e => e.board === board && !e.deletedAt);
     const header = ["Date", "Type", "Category", "Channel", "Session", "Event", "Amount", "Note"];
+    const csvSafe = v => {
+      let text = String(v ?? "");
+      if (/^[=+\-@]/.test(text.trim())) text = "'" + text;
+      return text.replaceAll('"', '""');
+    };
     const csv = [header.join(","), ...rows.map(r =>
       [r.date, r.type, r.category, r.channel, r.session, r.event, r.amount, r.note]
-        .map(v => `"${String(v ?? "").replaceAll('"', '""')}"`).join(",")
+        .map(v => `"${csvSafe(v)}"`).join(",")
     )].join("\n");
     const blob = new Blob([csv], { type: "text/csv;charset=utf-8" });
     const a = document.createElement("a");

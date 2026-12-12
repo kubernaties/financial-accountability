@@ -686,6 +686,20 @@ export function renderDashboard(container) {
       showToast("Enter a valid amount", "error");
       return;
     }
+    if (quickMode === "expense" || quickMode === "principal" || quickMode === "hold") {
+      const m = computeBoardMetrics(board);
+      const bal = channel === "mobile" ? m.mobileBalance : channel === "bank" ? m.bankBalance : m.cashInHand;
+      if (bal < amt) {
+        openEntryModal({
+          presetType: quickMode === "hold" ? "change" : quickMode,
+          presetChangeTarget: quickMode === "hold" ? "hold" : "",
+          presetChannel: channel,
+          presetAmount: amt,
+          presetNote: note
+        });
+        return;
+      }
+    }
     const nowIso = new Date().toISOString();
     const baseEntry = {
       id: uid("TX"),

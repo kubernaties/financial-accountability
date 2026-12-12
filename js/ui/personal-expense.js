@@ -373,6 +373,9 @@ export function renderPersonalDashboard(container) {
   document.getElementById("pers-search").oninput = e => {
     searchText = e.target.value;
     renderPersonalDashboard(container);
+    const search = document.getElementById("pers-search");
+    search?.focus();
+    search?.setSelectionRange(search.value.length, search.value.length);
   };
 
   container.querySelectorAll("[data-pcat]").forEach(btn => {
@@ -437,7 +440,7 @@ export function renderPersonalDashboard(container) {
             </div>
             <div class="field">
               <label>Date</label>
-              <input type="date" name="date" required value="${esc(item.date)}">
+              <input type="date" name="date" value="${esc(item.date)}">
             </div>
             <div class="field">
               <label>Channel</label>
@@ -469,9 +472,14 @@ export function renderPersonalDashboard(container) {
       document.getElementById("pe-edit-form").onsubmit = ev => {
         ev.preventDefault();
         const fd = new FormData(ev.target);
+        const amount = Math.round((Number(fd.get("amount")) || 0) * 100) / 100;
+        if (!(amount > 0)) {
+          showToast("Enter an amount greater than 0", "error");
+          return;
+        }
         item.kind = fd.get("kind") || "expense";
-        item.amount = Math.round((Number(fd.get("amount")) || 0) * 100) / 100;
-        item.date = fd.get("date");
+        item.amount = amount;
+        item.date = (fd.get("date") || "").trim() || todayStr();
         item.channel = fd.get("channel") || "cash";
         item.category = fd.get("category");
         item.note = (fd.get("note") || "").trim() || item.category;

@@ -5,12 +5,13 @@
  * Whenever a new CSS, JS, or asset file is added to the project, add its relative
  * path to `ASSETS` below and bump the `CACHE` version string so PWA clients refresh.
  */
-const CACHE = "fin-accountability-studio-v16";
+const CACHE = "fin-accountability-studio-v17";
 
 const ASSETS = [
   "./",
   "./index.html",
   "./manifest.json",
+  "./connection.json",
   "./icons/icon.svg",
   "./css/base.css",
   "./css/dashboard.css",

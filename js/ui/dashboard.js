@@ -8,6 +8,7 @@ import { state, commit, escapeHtml, uid, todayStr } from "../store.js";
 import { computeBoardMetrics, computeMonthlyHistory, computeWeeklyHistory, computeReconciliation, evaluateFormula, interpolateSubtitle, fmtMoney, changeStatus, expectedPhysicalCash, cashVerifyStatus, unpaidCrossPoolBorrows, computeDailyMapping } from "../engine.js";
 import { openFormulaCardModal, openEntryModal, openCloseAccountabilityModal, openReturnModal, openFunctionManagerModal, openFunctionDetailsModal, showToast } from "./modals.js";
 import { openModal, closeModal } from "./modal-core.js";
+import { formatDateWithDay, safeDomId, buildCashVerifyCardHtml, money } from "./helpers.js";
 
 import { renderLedger } from "./ledger.js";
 import { renderAnalytics } from "./analytics.js";
@@ -23,6 +24,7 @@ let activeTab = "dashboard";
 let layoutEditMode = false;
 let dashChartRange = "monthly"; // "weekly" | "monthly"
 let quickMode = "income"; // "income" | "expense" | "principal" | "hold"
+let selectedDailyDate = null; // YYYY-MM-DD for daily mapping log
 
 /** Renders the complete top-level application shell into #app and mounts the active tab view. */
 export function renderApp() {
@@ -131,19 +133,6 @@ export function renderApp() {
 
 const esc = escapeHtml;
 
-/** e.g. "2026-12-12" -> "Saturday" */
-function weekdayName(dateStr) {
-  if (!dateStr) return "";
-  const d = new Date(dateStr + "T12:00:00");
-  if (Number.isNaN(d.getTime())) return "";
-  return d.toLocaleDateString("en-US", { weekday: "long" });
-}
-
-function formatDateWithDay(dateStr) {
-  if (!dateStr) return "";
-  const day = weekdayName(dateStr);
-  return day ? `${day}, ${dateStr}` : dateStr;
-}
 
 
 /** Builds an interactive SVG smooth trend line chart for the Option 3 Analytics Hero (Weekly or Monthly). */
@@ -253,9 +242,8 @@ export function renderDashboard(container) {
   const mainV = cashVerifyStatus("main");
   const fineV = cashVerifyStatus("fine");
   const tempV = cashVerifyStatus("temporary");
-  const persV = cashVerifyStatus("personal");
   const unpaidBorrows = unpaidCrossPoolBorrows();
-  const dailyMap = computeDailyMapping(todayStr());
+  const dailyMap = computeDailyMapping(selectedDailyDate || todayStr());
 
   const activeHoldingPools = (state.holdingPools || []).filter(p => !p.deletedAt && !p.closedAt);
   const teamVerifyCards = activeHoldingPools.map(p => ({
@@ -267,44 +255,13 @@ export function renderDashboard(container) {
     poolName: p.name || "Team Pool"
   }));
 
-  const verifyBadge = (v) => {
-    if (v.status === "matched") return `<span class="cv-badge ok">${esc(v.label)}</span>`;
-    if (v.status === "short") return `<span class="cv-badge danger">${esc(v.label)}</span>`;
-    if (v.status === "surplus") return `<span class="cv-badge info">${esc(v.label)}</span>`;
-    return `<span class="cv-badge neutral">Not verified yet</span>`;
-  };
+  const buildVerifyCard = (pool, title, colorClass, colorHex, v, priority = false) =>
+    buildCashVerifyCardHtml({
+      pool, title, colorClass, colorHex, status: v, priority,
+      checkedAt: state.cashVerifications?.[pool]?.checkedAt || null
+    });
 
-  const buildVerifyCard = (pool, title, colorClass, colorHex, v, priority = false) => {
-    const safeId = String(pool).replace(/[^a-zA-Z0-9_-]/g, "_");
-    const physVal = v.physical != null ? String(v.physical) : "";
-    const checked = state.cashVerifications?.[pool]?.checkedAt
-      ? new Date(state.cashVerifications[pool].checkedAt).toLocaleString()
-      : "Never";
-    return `
-      <article class="cash-verify-card ${colorClass}${priority ? " cv-priority" : ""}" data-pool="${esc(pool)}">
-        <div class="cv-header" style="border-color:${colorHex}">
-          <span class="cv-title">${esc(title)}${priority ? ' <span class="cv-prio-tag">FOCUS</span>' : ""}</span>
-          ${verifyBadge(v)}
-        </div>
-        <div class="cv-body">
-          <div class="cv-expected">
-            <span class="cv-label">System Expected (Hand Cash)</span>
-            <strong class="cv-amount">${fmtMoney(v.expected)}</strong>
-          </div>
-          <div class="cv-input-row">
-            <label class="cv-label" for="cv-phys-${esc(safeId)}">Actual Physical Cash on Hand (৳)</label>
-            <div class="cv-input-group">
-              <input type="number" step="0.01" id="cv-phys-${esc(safeId)}" class="cv-phys-input" data-pool="${esc(pool)}" value="${esc(physVal)}" placeholder="Count & type total ৳">
-              <button type="button" class="btn sm primary cv-verify-btn" data-pool="${esc(pool)}">Verify Cash</button>
-            </div>
-          </div>
-          <div class="cv-meta">Last checked: ${esc(checked)}</div>
-        </div>
-      </article>
-    `;
-  };
-
-  // Priority order: active board first, then others, each team pool as its own card
+  // Priority order: active board first, then others; each team pool as its own card
   const orderedVerifyCards = [];
   const pushCard = (pool, title, colorClass, colorHex, v, isPrio) => {
     orderedVerifyCards.push(buildVerifyCard(pool, title, colorClass, colorHex, v, isPrio));
@@ -317,14 +274,13 @@ export function renderDashboard(container) {
     pushCard("main", "🔵 MAIN INCOME", "cv-main", "#38bdf8", mainV, true);
     pushCard("fine", "🟠 FINE CASH", "cv-fine", "#f59e0b", fineV, false);
   }
-  // Each team / temporary holding pool = separate card
   for (const tc of teamVerifyCards) {
     pushCard(tc.pool, tc.title, tc.colorClass, tc.colorHex, tc.v, false);
   }
   if (!teamVerifyCards.length) {
     pushCard("temporary", "🟣 TEMPORARY / TEAM (none open)", "cv-temp", "#a855f7", cashVerifyStatus("temporary"), false);
   }
-  pushCard("personal", "🟢 PERSONAL / OTHER", "cv-pers", "#10b981", persV, false);
+  // Personal is intentionally NOT on college dashboard — isolated on Personal tab only
 
   const verifyCardsHtml = `
     <div class="cash-verify-grid">
@@ -520,7 +476,10 @@ export function renderDashboard(container) {
     <div class="section-box daily-map-box">
       <div class="section-head">
         <h3 class="section-title">Daily Money Mapping &amp; Accountability Log</h3>
-        <input type="date" id="daily-map-date" value="${esc(dailyMap.date)}" style="max-width:160px">
+        <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">
+          <input type="date" id="daily-map-date" value="${esc(dailyMap.date)}" style="max-width:160px">
+          <button type="button" class="btn sm" id="btn-print-daily" title="Print this daily log">🖨 Print</button>
+        </div>
       </div>
       <ol class="daily-map-steps">
         <li><span class="step-num">1</span><div><strong>Opening Cash Balance</strong><p>Carried from previous day ledger · Main expected hand cash now: ${fmtMoney(mainV.expected)}</p></div></li>
@@ -597,6 +556,16 @@ export function renderDashboard(container) {
       <span>${recon.status === "ok" ? "✔" : "⚠"} ${esc(recon.message)}</span>
       <span style="font-size:0.78rem;opacity:0.85">Drawer: ${fmtMoney(metrics.totalLiquid)} · ${metrics.txCount} open entries</span>
     </div>
+
+    ${metrics.txCount === 0 ? `
+    <div class="section-box" style="border-color:rgba(56,189,248,0.35);background:rgba(56,189,248,0.06)">
+      <strong style="font-size:1rem">Welcome — start your day</strong>
+      <p style="margin:6px 0 0;font-size:0.88rem;color:var(--text-soft)">
+        Use the quick bar below to record <strong>Monthly Fee</strong> collections (Hand Cash by default).
+        Verify physical cash on the four cards. Borrow from Fine/Team when Main is short.
+        Everything is saved locally and never hard-deleted.
+      </p>
+    </div>` : ""}
 
     <!-- 4 Large Color-Coded Physical Cash Verification Cards -->
     ${verifyCardsHtml}
@@ -773,7 +742,7 @@ export function renderDashboard(container) {
 
   document.getElementById("inline-quick-form").onsubmit = ev => {
     ev.preventDefault();
-    const amt = Math.round((Number(document.getElementById("ie-amt").value) || 0) * 100) / 100;
+    const amt = money(document.getElementById("ie-amt").value);
     const note = (document.getElementById("ie-note").value || "").trim();
     const channel = document.getElementById("ie-ch").value || "cash";
     if (amt <= 0) {
@@ -855,9 +824,9 @@ export function renderDashboard(container) {
   container.querySelectorAll(".cv-verify-btn").forEach(btn => {
     btn.onclick = () => {
       const pool = btn.dataset.pool;
-      const safeId = String(pool).replace(/[^a-zA-Z0-9_-]/g, "_");
+      const safeId = safeDomId(pool);
       const input = document.getElementById(`cv-phys-${safeId}`) || container.querySelector(`.cv-phys-input[data-pool="${pool}"]`);
-      const val = Math.round((Number(input?.value) || 0) * 100) / 100;
+      const val = money(input?.value);
       if (!state.cashVerifications) state.cashVerifications = {};
       if (!state.cashVerifications[pool]) state.cashVerifications[pool] = { physical: null, checkedAt: null, note: "" };
       state.cashVerifications[pool].physical = val;
@@ -904,10 +873,15 @@ export function renderDashboard(container) {
   const dailyDate = document.getElementById("daily-map-date");
   if (dailyDate) {
     dailyDate.onchange = () => {
-      // Re-render with selected date by temporarily computing mapping — full re-render uses today by default;
-      // for simplicity re-render dashboard (mapping always uses todayStr in template; enhance if needed)
+      selectedDailyDate = dailyDate.value || todayStr();
       renderDashboard(container);
     };
+  }
+
+  // Print daily mapping
+  const printBtn = document.getElementById("btn-print-daily");
+  if (printBtn) {
+    printBtn.onclick = () => window.print();
   }
 
   const addCardBtn = document.getElementById("btn-add-card");
@@ -1037,7 +1011,7 @@ function openCrossPoolBorrowModal(onDone) {
       source = "temporary";
       sourceLabel = "Temporary";
     }
-    const amount = Math.round((Number(document.getElementById("cb-amt").value) || 0) * 100) / 100;
+    const amount = money(document.getElementById("cb-amt").value);
     const purpose = (document.getElementById("cb-purpose").value || "").trim();
     const date = document.getElementById("cb-date").value || todayStr();
     if (amount <= 0 || !purpose) {

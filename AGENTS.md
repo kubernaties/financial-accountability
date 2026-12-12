@@ -15,7 +15,7 @@ This file defines mandatory conventions for any AI assistant modifying **Financi
 - `js/services/crypto.js` — Web Crypto PBKDF2 + AES-256-GCM encryption.
 - `js/services/github-api.js` — GitHub Contents REST API wrapper.
 - `js/services/github-sync.js` — Cloud sync state machine & encrypted vault.
-- `js/ui/dashboard.js`, `ledger.js`, `analytics.js`, `archive.js`, `settings.js` — Main view renderers.
+- `js/ui/helpers.js`, `js/ui/dashboard.js`, `ledger.js`, `analytics.js`, `archive.js`, `settings.js` — Main view renderers.
 - `js/ui/modals.js` — Barrel export for `modal-core.js`, `modal-entries.js`, `modal-cards.js`, `modal-functions.js`, `modal-sync.js`.
 - `service-worker.js` — Offline PWA cache manifest (must be updated whenever files are added/renamed).
 

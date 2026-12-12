@@ -40,6 +40,16 @@ export function renderLedger(container) {
     return true;
   });
 
+  const ledTotals = filtered.reduce((acc, e) => {
+    const amt = Number(e.amount) || 0;
+    if (e.type === "income") acc.income += amt;
+    else if (e.type === "expense") acc.expense += amt;
+    else if (e.type === "principal") acc.principal += amt;
+    else if (e.type === "change" || e.type === "held") acc.change += amt;
+    acc.count += 1;
+    return acc;
+  }, { income: 0, expense: 0, principal: 0, change: 0, count: 0 });
+
   container.innerHTML = `
     <div class="section-box">
       <div class="section-head">
@@ -87,7 +97,10 @@ export function renderLedger(container) {
             </tr>
           </thead>
           <tbody>
-            ${filtered.length === 0 ? `<tr><td colspan="7" style="text-align:center;color:var(--text-dim);padding:24px">No matching entries found.</td></tr>` :
+            ${filtered.length === 0 ? `<tr><td colspan="7" style="text-align:center;color:var(--text-dim);padding:28px">
+                <div style="font-size:1.05rem;font-weight:700;margin-bottom:6px">No matching entries</div>
+                <div style="font-size:0.85rem">Try clearing search, or click <strong>+ New Entry</strong> to record a collection / expense.</div>
+              </td></tr>` :
               filtered.map(e => {
                 const isChangeOrHeld = e.type === "change" || e.type === "held";
                 const st = isChangeOrHeld ? changeStatus(e) : null;
@@ -113,6 +126,17 @@ export function renderLedger(container) {
                 `;
               }).join("")}
           </tbody>
+          ${filtered.length ? `<tfoot>
+            <tr class="ledger-totals">
+              <td colspan="5"><strong>Filtered totals (${ledTotals.count})</strong>
+                <span style="margin-left:10px;font-size:0.8rem;color:var(--text-soft)">
+                  In ${fmtMoney(ledTotals.income)} · Out ${fmtMoney(ledTotals.expense)} · Principal ${fmtMoney(ledTotals.principal)} · Advances ${fmtMoney(ledTotals.change)}
+                </span>
+              </td>
+              <td class="num"><strong>${fmtMoney(ledTotals.income - ledTotals.expense)}</strong></td>
+              <td></td>
+            </tr>
+          </tfoot>` : ""}
         </table>
       </div>
     </div>

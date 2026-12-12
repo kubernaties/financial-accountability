@@ -1,7 +1,7 @@
 import * as Sync from "./services/github-sync.js";
 
 const STORAGE_KEY = "fas-studio-v2";
-const HISTORY_LIMIT = 5000;
+const HISTORY_LIMIT = 50000; // Keep full activity history — never wipe user trail
 
 export const uid = (prefix = "ID") =>
   `${prefix}-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6).toUpperCase()}`;
@@ -560,21 +560,28 @@ export function logAudit(action, detail = "", board = state.activeBoard, meta = 
     restoredFrom: meta.restoredFrom || null
   };
   state.audit.unshift(entry);
+  // Never discard activity that has snapshots or entity links.
+  // Only when far over limit, drop the oldest pure "noise" toasts (no before/after).
   if (state.audit.length > HISTORY_LIMIT) {
     const keep = [];
     const dropCandidates = [];
     for (const a of state.audit) {
-      const important = a.before || a.after || a.restoredFrom ||
-        /restore|backup|delete|rename|config|version|closing/i.test(a.action || "");
+      const important = a.before != null || a.after != null || a.restoredFrom || a.entityId ||
+        /restore|backup|delete|soft-delete|rename|config|version|closing|borrow|verify|return|settle/i.test(a.action || "");
       if (important) keep.push(a);
       else dropCandidates.push(a);
     }
-    const room = HISTORY_LIMIT - keep.length;
-    state.audit = [...keep, ...dropCandidates.slice(0, Math.max(0, room))];
+    // Prefer keeping ALL important entries even if slightly over limit
+    if (keep.length <= HISTORY_LIMIT) {
+      const room = HISTORY_LIMIT - keep.length;
+      state.audit = [...keep, ...dropCandidates.slice(0, Math.max(0, room))];
+    } else {
+      state.audit = keep; // keep every snapshot-bearing record
+    }
   }
 }
 
-function structuredCloneSafe(obj) {
+export function structuredCloneSafe(obj) {
   try { return JSON.parse(JSON.stringify(obj)); } catch { return obj; }
 }
 
@@ -630,6 +637,24 @@ export function softDeleteEntity(collection, id, entityType, board) {
   });
   return true;
 }
+
+/** Undoes a soft-delete: clears deletedAt, logs audit, keeps full history. */
+export function softRestoreEntity(collection, id, entityType, board) {
+  const item = collection.find(x => x.id === id);
+  if (!item || !item.deletedAt) return false;
+  const before = structuredCloneSafe(item);
+  pushVersion(item, "restore");
+  item.deletedAt = null;
+  item.updatedAt = new Date().toISOString();
+  commit(`Restored ${entityType}`, item.name || item.title || item.note || id, board, {
+    entityType,
+    entityId: id,
+    before,
+    after: structuredCloneSafe(item)
+  });
+  return true;
+}
+
 
 export function mergeRemoteState(remoteRaw) {
   const remote = sanitize(remoteRaw);

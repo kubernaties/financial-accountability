@@ -9,7 +9,7 @@ import {
   todayStr,
   activeFunctions,
   activeHeadings,
-  pushVersion
+  pushVersion, structuredCloneSafe
 } from "../store.js";
 import { changeStatus, fmtMoney } from "../engine.js";
 import { esc, openModal, closeModal, showToast } from "./modal-core.js";
@@ -274,13 +274,13 @@ export function openEntryModal(preset = {}, existing = null) {
       const idx = state.entries.findIndex(x => x.id === existing.id);
       if (idx >= 0) {
         pushVersion(state.entries[idx], "edit");
-        const before = JSON.parse(JSON.stringify(state.entries[idx]));
+        const before = structuredCloneSafe(state.entries[idx]);
         Object.assign(state.entries[idx], record);
         commit("Edited entry", `${record.type} ৳${record.amount}`, board, {
           entityType: "transaction",
           entityId: record.id,
           before,
-          after: JSON.parse(JSON.stringify(state.entries[idx]))
+          after: structuredCloneSafe(state.entries[idx])
         });
       }
       showToast("Entry updated");
@@ -289,7 +289,7 @@ export function openEntryModal(preset = {}, existing = null) {
       commit("Added entry", `${record.type} ৳${record.amount} (${record.category || record.channel})`, board, {
         entityType: "transaction",
         entityId: record.id,
-        after: JSON.parse(JSON.stringify(record))
+        after: structuredCloneSafe(record)
       });
       showToast("Saved to " + board.toUpperCase());
     }
@@ -403,7 +403,7 @@ export function openReturnModal(txId) {
       return;
     }
 
-    const before = JSON.parse(JSON.stringify(tx));
+    const before = structuredCloneSafe(tx);
     pushVersion(tx, "return-recorded");
     if (!Array.isArray(tx.returns) || !tx.returns.length) {
       tx.returns = fresh.list.map(r => ({
@@ -426,7 +426,7 @@ export function openReturnModal(txId) {
 
     const detail = `${tx.board.toUpperCase()} came back ${fmtMoney(back)}${spent > 0 ? ` · spent ${fmtMoney(spent)}` : ""}${tx.holder ? ` (${tx.holder})` : tx.note ? ` (${tx.note})` : ""}`;
     commit(isHold ? "Given-out money settled" : "Pending return received", detail, tx.board, {
-      entityType: "transaction", entityId: tx.id, before, after: JSON.parse(JSON.stringify(tx))
+      entityType: "transaction", entityId: tx.id, before, after: structuredCloneSafe(tx)
     });
     showToast(tx.settled ? "Fully settled — nothing left to get back" : `Saved. Still to get back ${fmtMoney(changeStatus(tx).outstanding)}`);
     closeModal();

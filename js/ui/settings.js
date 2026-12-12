@@ -13,7 +13,40 @@ export function renderSettings(container) {
   const board = state.activeBoard;
   const cats = state.feeCategories[board] || [];
 
+  const entryCount = (state.entries || []).length;
+  const deletedCount = (state.entries || []).filter(e => e.deletedAt).length;
+  const auditCount = (state.audit || []).length;
+  const openMain = (state.entries || []).filter(e => e.board === "main" && !e.deletedAt && !e.closedId).length;
+  const openFine = (state.entries || []).filter(e => e.board === "fine" && !e.deletedAt && !e.closedId).length;
+  const poolCount = (state.holdingPools || []).filter(p => !p.deletedAt && !p.closedAt).length;
+  const lastSave = (() => {
+    try {
+      const raw = localStorage.getItem("fas-studio-v2");
+      return raw ? `~${(raw.length / 1024).toFixed(1)} KB on this device` : "No local data yet";
+    } catch { return "Storage check failed"; }
+  })();
+
   container.innerHTML = `
+    <div class="section-box" style="margin-bottom:14px">
+      <div class="section-head">
+        <h3 class="section-title">Data Health</h3>
+        <span class="pill emerald">All history kept</span>
+      </div>
+      <div class="data-health-grid">
+        <div class="health-tile"><span>Open Main entries</span><strong>${openMain}</strong></div>
+        <div class="health-tile"><span>Open Fine entries</span><strong>${openFine}</strong></div>
+        <div class="health-tile"><span>Total entries (incl. closed)</span><strong>${entryCount}</strong></div>
+        <div class="health-tile"><span>Soft-deleted (recoverable)</span><strong>${deletedCount}</strong></div>
+        <div class="health-tile"><span>Activity log lines</span><strong>${auditCount}</strong></div>
+        <div class="health-tile"><span>Open team pools</span><strong>${poolCount}</strong></div>
+        <div class="health-tile" style="grid-column:span 2"><span>Local storage</span><strong>${esc(lastSave)}</strong></div>
+      </div>
+      <p style="margin:10px 0 0;font-size:0.8rem;color:var(--text-soft)">
+        Tip: Download a JSON backup weekly. Soft-deletes never erase history — restore from <strong>Closed Cycles &amp; Audit</strong>.
+        Shortcuts: <kbd>Ctrl</kbd>+<kbd>K</kbd> focus amount · <kbd>Ctrl</kbd>+<kbd>S</kbd> save locally.
+      </p>
+    </div>
+
     <div class="split-2">
       <div class="section-box">
         <div class="section-head">

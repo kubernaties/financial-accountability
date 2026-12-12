@@ -441,6 +441,79 @@ export function computeWeeklyHistory(board, days = 7) {
   return [...byDay.values()];
 }
 
+/** Day-by-day relation history for arrow graphs: inflows, outflows, borrows, net. */
+export function computeDailyRelationHistory(board, days = 14) {
+  const entries = state.entries.filter(e => e.board === board && !e.deletedAt && e.date);
+  const borrows = (state.crossPoolBorrows || []).filter(b => !b.deletedAt);
+  const byDay = new Map();
+  const now = new Date();
+  const p = n => String(n).padStart(2, "0");
+
+  for (let i = days - 1; i >= 0; i--) {
+    const d = new Date(now.getFullYear(), now.getMonth(), now.getDate() - i);
+    const iso = `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}`;
+    const weekday = d.toLocaleDateString("en-US", { weekday: "short" });
+    const label = d.toLocaleDateString("en-US", { weekday: "short", month: "short", day: "numeric" });
+    byDay.set(iso, {
+      iso,
+      weekday,
+      label,
+      collection: 0,
+      expenses: 0,
+      handedOver: 0,
+      advances: 0,
+      borrowIn: 0,
+      borrowOut: 0,
+      net: 0,
+      txCount: 0,
+      arrows: [] // { type, label, amount }
+    });
+  }
+
+  for (const e of entries) {
+    const row = byDay.get(String(e.date).slice(0, 10));
+    if (!row) continue;
+    const amt = Number(e.amount) || 0;
+    row.txCount += 1;
+    if (e.type === "income") {
+      row.collection += amt;
+      row.arrows.push({ type: "in", label: e.category || "Collection", amount: amt });
+    } else if (e.type === "expense") {
+      row.expenses += amt;
+      row.arrows.push({ type: "out", label: e.category || e.note || "Expense", amount: amt });
+    } else if (e.type === "principal") {
+      row.handedOver += amt;
+      row.arrows.push({ type: "principal", label: "To Principal", amount: amt });
+    } else if (e.type === "change" || e.type === "held") {
+      row.advances += amt;
+      row.arrows.push({ type: "advance", label: e.holder || e.note || "Advance", amount: amt });
+    }
+  }
+
+  for (const b of borrows) {
+    const day = String(b.date || (b.createdAt || "").slice(0, 10)).slice(0, 10);
+    const row = byDay.get(day);
+    if (!row) continue;
+    const amt = Number(b.amount) || 0;
+    if (board === "main" && b.destination === "main") {
+      row.borrowIn += amt;
+      row.arrows.push({ type: "borrow-in", label: `Borrow from ${b.source}`, amount: amt });
+    }
+    if ((board === "fine" && b.source === "fine") || (b.source === "temporary" && board === "main")) {
+      // source drain shown on fine board; temporary shown on main as context
+      if (board === "fine" && b.source === "fine") {
+        row.borrowOut += amt;
+        row.arrows.push({ type: "borrow-out", label: `Lent to Main`, amount: amt });
+      }
+    }
+  }
+
+  for (const row of byDay.values()) {
+    row.net = Math.round((row.collection + row.borrowIn - row.expenses - row.handedOver - row.borrowOut) * 100) / 100;
+  }
+  return [...byDay.values()];
+}
+
 /** Formats "YYYY-MM" into human-readable month label (e.g. "Dec 2026"). */
 export function formatYearMonth(ym) {
   const [y, m] = String(ym).split("-").map(Number);

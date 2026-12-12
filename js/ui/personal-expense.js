@@ -192,7 +192,12 @@ export function renderPersonalDashboard(container) {
 
   container.innerHTML = `
     <!-- 1-Line Lighting-on-Dark Personal Income & Expense Quick-Add Strip -->
-    <div class="inline-entry-strip">
+    
+    <div class="section-box" style="border-color:rgba(16,185,129,0.4);background:rgba(16,185,129,0.08);margin-bottom:12px">
+      <strong style="color:#6ee7b7">Private Personal Wallet</strong>
+      <p style="margin:4px 0 0;font-size:0.85rem;color:var(--text-soft)">This money is <strong>only yours</strong>. It is never mixed with Main, Fine, or Team college funds. College history does not include Personal activity.</p>
+    </div>
+<div class="inline-entry-strip">
       <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:9px;flex-wrap:wrap;gap:8px">
         <div style="display:flex;align-items:center;gap:8px">
           <span class="pill sky">100% Separated Personal Wallet</span>

@@ -1,80 +1,78 @@
 <!DOCTYPE html>
 <html lang="en">
 <head>
-  <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Financial Accountability — Full Modular App</title>
-  <link rel="manifest" href="./manifest.json" />
-  <link rel="icon" href="./icons/icon.svg" type="image/svg+xml" />
-  <link rel="stylesheet" href="./css/base.css" />
-  <link rel="stylesheet" href="./css/dashboard.css" />
+  <meta charset="UTF-8" /><meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Financial Accountability — College Job v5</title>
+  <link rel="manifest" href="./manifest.json" /><link rel="icon" href="./icons/icon.svg" type="image/svg+xml" />
+  <link rel="stylesheet" href="./css/base.css" /><link rel="stylesheet" href="./css/dashboard.css" />
 </head>
 <body>
   <header>
     <div class="brand">
       <h1>Financial Accountability</h1>
-      <p>Separated streams &bull; Full History (All / Income / Expense) &bull; Holding advances &bull; Principal routing</p>
+      <p>College Job v5 &bull; Dashboard Summary &bull; Transfers &bull; Change Returns &bull; Close / Undo Cycle</p>
     </div>
     <nav class="tabs" id="tabs">
-      <button class="tab-btn active" data-tab="main">Main Income</button>
+      <button class="tab-btn active" data-tab="overview">Dashboard Summary</button>
+      <button class="tab-btn" data-tab="main">Main Income</button>
       <button class="tab-btn" data-tab="fine">Fine Cases</button>
-      <button class="tab-btn" data-tab="other">Other &amp; Principal Direct</button>
-      <button class="tab-btn" data-tab="principal">Owed to Principal &amp; Routing</button>
+      <button class="tab-btn" data-tab="temp">Temporary Events</button>
+      <button class="tab-btn" data-tab="personal">Personal &amp; Principal</button>
+      <button class="tab-btn" data-tab="principal">Accountability &amp; Close</button>
       <button class="tab-btn" data-tab="history">History</button>
       <button class="tab-btn" data-tab="calendar">Calendar (Dec 2026)</button>
     </nav>
   </header>
-
   <main class="container">
-    <section id="tab-main" class="panel active">
+    <section id="tab-overview" class="panel active">
+      <div id="overview-alerts"></div>
+      <div class="grid-4" id="overview-cards"></div>
+      <div class="grid-2">
+        <div class="card">
+          <h2>Connect / Transfer Extra Money Between Accounts</h2>
+          <p style="font-size:0.8rem;color:var(--muted);margin-bottom:10px">If Main has extra money that belongs to Fine (or vice versa), link it here so both balances update automatically.</p>
+          <form class="inline-form" onsubmit="FA.addTransfer(event)">
+            <select class="field" id="tr-from"><option value="main">From: Main</option><option value="fine">From: Fine</option><option value="temporary">From: Temporary</option></select>
+            <select class="field" id="tr-to"><option value="fine">To: Fine</option><option value="main">To: Main</option><option value="temporary">To: Temporary</option></select>
+            <input class="field" type="number" id="tr-amt" placeholder="Amount (৳)" min="1" required />
+            <input class="field" type="text" id="tr-note" placeholder="Reason / Note" required />
+            <button class="btn-add" type="submit">Transfer</button>
+          </form>
+          <table id="tbl-transfers"></table>
+        </div>
+        <div class="card">
+          <h2>Low Balance Warning Setting</h2>
+          <p style="font-size:0.8rem;color:var(--muted);margin-bottom:10px">Show a warning above if Main or Fine drops below this amount:</p>
+          <div style="display:flex;gap:10px;align-items:center">
+            <input class="field" type="number" id="low-thresh-input" min="0" style="max-width:180px" />
+            <button class="btn-verify" onclick="FA.updateThreshold()">Save Threshold</button>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section id="tab-main" class="panel">
       <div class="verify-card" id="verify-main"></div>
       <div class="grid-4" id="kpis-main"></div>
-      <div class="note-box">
-        <strong>Holding / Advance Rule:</strong> Whenever you give money to someone (e.g., Khala ৳2,000), the <strong>entire unreturned amount counts as an Expense immediately</strong>. Only when they return cash does that returned portion stop being an expense and return to your Expected Hand Cash.
+      <div class="grid-2">
+        <div class="card"><h2>Collections (Income)</h2><form class="inline-form" onsubmit="FA.addMainItem(event,'collections')"><input class="field" type="date" id="mc-date" value="2026-12-17" required /><input class="field" type="text" id="mc-note" placeholder="Note" required /><input class="field" type="number" id="mc-amt" placeholder="Amount" min="1" required /><button class="btn-add" type="submit">+ Add</button></form><table id="tbl-main-collections"></table></div>
+        <div class="card"><h2>Handovers to Sir</h2><form class="inline-form" onsubmit="FA.addMainItem(event,'handovers')"><input class="field" type="date" id="mh-date" value="2026-12-17" required /><input class="field" type="text" id="mh-note" placeholder="Note" required /><input class="field" type="number" id="mh-amt" placeholder="Amount" min="1" required /><button class="btn-add" type="submit">+ Add</button></form><table id="tbl-main-handovers"></table></div>
       </div>
       <div class="grid-2">
-        <div class="card">
-          <h2>Collections (Income)</h2>
-          <form class="inline-form" onsubmit="FA.addMainItem(event, 'collections')">
-            <input class="field" type="date" id="mc-date" value="2026-12-17" required />
-            <input class="field" type="text" id="mc-note" placeholder="Note / Source" required />
-            <input class="field" type="number" id="mc-amt" placeholder="Amount" min="1" required />
-            <button class="btn-add" type="submit">+ Add</button>
-          </form>
-          <div style="overflow-x:auto"><table id="tbl-main-collections"></table></div>
-        </div>
-        <div class="card">
-          <h2>Handovers to Sir (Principal)</h2>
-          <form class="inline-form" onsubmit="FA.addMainItem(event, 'handovers')">
-            <input class="field" type="date" id="mh-date" value="2026-12-17" required />
-            <input class="field" type="text" id="mh-note" placeholder="Handover note" required />
-            <input class="field" type="number" id="mh-amt" placeholder="Amount" min="1" required />
-            <button class="btn-add" type="submit">+ Add</button>
-          </form>
-          <div style="overflow-x:auto"><table id="tbl-main-handovers"></table></div>
-        </div>
+        <div class="card"><h2>Direct Main Expenses (Separate)</h2><form class="inline-form" onsubmit="FA.addMainItem(event,'expenses')"><input class="field" type="date" id="me-date" value="2026-12-17" required /><input class="field" type="text" id="me-note" placeholder="Description" required /><input class="field" type="number" id="me-amt" placeholder="Amount" min="1" required /><button class="btn-add" type="submit">+ Add</button></form><table id="tbl-main-expenses"></table></div>
+        <div class="card"><h2>Holding / Advances Given (Separate)</h2><form class="inline-form" onsubmit="FA.addAdvance(event)"><input class="field" type="date" id="ma-date" value="2026-12-17" required /><input class="field" type="text" id="ma-person" placeholder="Person" required /><input class="field" type="number" id="ma-amt" placeholder="Given" min="1" required /><button class="btn-add" type="submit">+ Give</button></form><table id="tbl-main-advances"></table></div>
       </div>
-      <div class="grid-2">
-        <div class="card">
-          <h2>Direct Main Expenses</h2>
-          <form class="inline-form" onsubmit="FA.addMainItem(event, 'expenses')">
-            <input class="field" type="date" id="me-date" value="2026-12-17" required />
-            <input class="field" type="text" id="me-note" placeholder="Expense description" required />
-            <input class="field" type="number" id="me-amt" placeholder="Amount" min="1" required />
-            <button class="btn-add" type="submit">+ Add</button>
-          </form>
-          <div style="overflow-x:auto"><table id="tbl-main-expenses"></table></div>
-        </div>
-        <div class="card">
-          <h2>Holding / Advances (Temporary Expense Until Returned)</h2>
-          <form class="inline-form" onsubmit="FA.addAdvance(event)">
-            <input class="field" type="date" id="ma-date" value="2026-12-17" required />
-            <input class="field" type="text" id="ma-person" placeholder="Person (e.g. Khala)" required />
-            <input class="field" type="number" id="ma-amt" placeholder="Given amount" min="1" required />
-            <button class="btn-add" type="submit">+ Give</button>
-          </form>
-          <div style="overflow-x:auto"><table id="tbl-main-advances"></table></div>
-        </div>
+      <div class="card">
+        <h2>Main Income Change Tracker (I Have to Return / Someone Returns to Me)</h2>
+        <form class="inline-form" onsubmit="FA.addChangeLog(event,'main')">
+          <input class="field" type="date" id="mcch-date" value="2026-12-17" required />
+          <select class="field" id="mcch-dir"><option value="i_owe">I Have to Return</option><option value="they_owe">They Return to Me</option></select>
+          <input class="field" type="text" id="mcch-person" placeholder="Person" required />
+          <input class="field" type="text" id="mcch-note" placeholder="Note" required />
+          <input class="field" type="number" id="mcch-amt" placeholder="Amount" min="1" required />
+          <button class="btn-add" type="submit">+ Log Change</button>
+        </form>
+        <table id="tbl-main-change"></table>
       </div>
     </section>
 
@@ -82,113 +80,97 @@
       <div class="verify-card" id="verify-fine"></div>
       <div class="grid-4" id="kpis-fine"></div>
       <div class="grid-2">
-        <div class="card">
-          <h2>Fine Collections</h2>
-          <form class="inline-form" onsubmit="FA.addFineItem(event, 'collections')">
-            <input class="field" type="date" id="fc-date" value="2026-12-17" required />
-            <input class="field" type="text" id="fc-note" placeholder="Fine reason / person" required />
-            <input class="field" type="number" id="fc-amt" placeholder="Amount" min="1" required />
-            <button class="btn-add" type="submit">+ Add</button>
-          </form>
-          <div style="overflow-x:auto"><table id="tbl-fine-collections"></table></div>
-        </div>
-        <div class="card">
-          <h2>Fine Expenses / Transfers</h2>
-          <form class="inline-form" onsubmit="FA.addFineItem(event, 'expenses')">
-            <input class="field" type="date" id="fe-date" value="2026-12-17" required />
-            <input class="field" type="text" id="fe-note" placeholder="Expense / payout" required />
-            <input class="field" type="number" id="fe-amt" placeholder="Amount" min="1" required />
-            <button class="btn-add" type="submit">+ Add</button>
-          </form>
-          <div style="overflow-x:auto"><table id="tbl-fine-expenses"></table></div>
-        </div>
+        <div class="card"><h2>Fine Collections</h2><form class="inline-form" onsubmit="FA.addFineItem(event,'collections')"><input class="field" type="date" id="fc-date" value="2026-12-17" required /><input class="field" type="text" id="fc-note" placeholder="Reason / Person" required /><input class="field" type="number" id="fc-amt" placeholder="Amount" min="1" required /><button class="btn-add" type="submit">+ Add</button></form><table id="tbl-fine-collections"></table></div>
+        <div class="card"><h2>Fine Expenses</h2><form class="inline-form" onsubmit="FA.addFineItem(event,'expenses')"><input class="field" type="date" id="fe-date" value="2026-12-17" required /><input class="field" type="text" id="fe-note" placeholder="Description" required /><input class="field" type="number" id="fe-amt" placeholder="Amount" min="1" required /><button class="btn-add" type="submit">+ Add</button></form><table id="tbl-fine-expenses"></table></div>
+      </div>
+      <div class="card">
+        <h2>Fine Cases Change Tracker (I Have to Return / Someone Returns to Me)</h2>
+        <form class="inline-form" onsubmit="FA.addChangeLog(event,'fine')">
+          <input class="field" type="date" id="fcch-date" value="2026-12-17" required />
+          <select class="field" id="fcch-dir"><option value="i_owe">I Have to Return</option><option value="they_owe">They Return to Me</option></select>
+          <input class="field" type="text" id="fcch-person" placeholder="Person" required />
+          <input class="field" type="text" id="fcch-note" placeholder="Note" required />
+          <input class="field" type="number" id="fcch-amt" placeholder="Amount" min="1" required />
+          <button class="btn-add" type="submit">+ Log Change</button>
+        </form>
+        <table id="tbl-fine-change"></table>
       </div>
     </section>
 
-    <section id="tab-other" class="panel">
-      <div class="verify-card" id="verify-other"></div>
-      <div class="grid-4" id="kpis-other"></div>
+    <section id="tab-temp" class="panel">
+      <div class="verify-card" id="verify-temp"></div>
+      <div class="grid-4" id="kpis-temp"></div>
+      <div class="card">
+        <h2>Temporary Events Money (Registration Fee, Picnic, Unexpected Events)</h2>
+        <form class="inline-form" onsubmit="FA.addTempEvent(event)">
+          <input class="field" type="date" id="te-date" value="2026-12-17" required />
+          <input class="field" type="text" id="te-event" placeholder="Event (e.g. Reg Fee, Picnic)" required />
+          <input class="field" type="text" id="te-note" placeholder="Note" required />
+          <input class="field" type="number" id="te-amt" placeholder="Amount Received" min="1" required />
+          <button class="btn-add" type="submit">+ Add Event</button>
+        </form>
+        <div style="overflow-x:auto"><table id="tbl-temp-events"></table></div>
+      </div>
+    </section>
+
+    <section id="tab-personal" class="panel">
+      <div class="grid-2" id="acc-personal-principal" style="margin-bottom:20px"></div>
+      <div class="grid-4" id="kpis-personal"></div>
       <div class="grid-2">
-        <div class="card">
-          <h2>Other / Holding Pool Entries</h2>
-          <form class="inline-form" onsubmit="FA.addOtherItem(event)">
-            <input class="field" type="date" id="oi-date" value="2026-12-17" required />
-            <input class="field" type="text" id="oi-note" placeholder="Source / Pool note" required />
-            <input class="field" type="number" id="oi-amt" placeholder="Amount" min="1" required />
-            <button class="btn-add" type="submit">+ In</button>
-          </form>
-          <div style="overflow-x:auto"><table id="tbl-other-in"></table></div>
-        </div>
-        <div class="card">
-          <h2>Principal Direct Expenses (Paid by Principal, NOT Me)</h2>
-          <form class="inline-form" onsubmit="FA.addPrincipalDirect(event)">
-            <input class="field" type="date" id="pd-date" value="2026-12-17" required />
-            <input class="field" type="text" id="pd-note" placeholder="What Principal paid directly" required />
-            <input class="field" type="number" id="pd-amt" placeholder="Amount" min="1" required />
-            <button class="btn-add" type="submit">+ Add</button>
-          </form>
-          <div style="overflow-x:auto"><table id="tbl-principal-direct"></table></div>
-        </div>
+        <div class="card"><h2>Personal Expenses (Separate)</h2><form class="inline-form" onsubmit="FA.addPersonalEntry(event)"><input class="field" type="date" id="pe-date" value="2026-12-17" required /><input class="field" type="text" id="pe-note" placeholder="Description" required /><input class="field" type="number" id="pe-amt" placeholder="Amount" min="1" required /><button class="btn-add" type="submit">+ Add</button></form><table id="tbl-personal-entries"></table></div>
+        <div class="card"><h2>Principal Direct Expenses (Not You)</h2><form class="inline-form" onsubmit="FA.addPrincipalDirect(event)"><input class="field" type="date" id="pd-date" value="2026-12-17" required /><input class="field" type="text" id="pd-note" placeholder="What Principal paid" required /><input class="field" type="number" id="pd-amt" placeholder="Amount" min="1" required /><button class="btn-add" type="submit">+ Add</button></form><table id="tbl-principal-direct"></table></div>
       </div>
     </section>
 
     <section id="tab-principal" class="panel">
       <div class="grid-4" id="kpis-principal"></div>
-      <div class="note-box" id="routing-explanation"></div>
-      <div class="card">
-        <h2>Shortage Routing Rule (Where Cash Differences Go)</h2>
-        <p style="font-size:0.84rem;color:var(--muted);margin-bottom:12px;">
-          If any separated box (Main, Fine, or Other) has a physical cash shortage or surplus, route it clearly below so you know exactly how much you still owe to the Principal.
-        </p>
-        <div style="overflow-x:auto"><table id="tbl-routing"></table></div>
+      <div class="card" style="margin-bottom:20px">
+        <h2>Close Accountability &amp; Start Fresh (With Undo)</h2>
+        <p style="font-size:0.84rem;color:var(--muted);margin-bottom:12px">Saves a complete snapshot of everything you have right now so you can <strong>Undo</strong> anytime if you closed by accident. Choose whether to start at <strong>৳0</strong> or carry forward your leftover money as the new Opening Balance.</p>
+        <div style="display:flex;flex-wrap:wrap;gap:10px">
+          <button class="btn-done" onclick="FA.closeCycleStartFresh(false)">Close &amp; Start Fresh (৳0)</button>
+          <button class="btn-verify" onclick="FA.closeCycleStartFresh(true)">Close &amp; Carry Forward Leftover</button>
+        </div>
       </div>
+      <div class="card" style="margin-bottom:20px"><h2>College Accountability Checklist (All 5 Streams)</h2><table id="tbl-routing"></table></div>
+      <div class="card"><h2>Closed Accountability History (Undo Anytime)</h2><div style="overflow-x:auto"><table id="tbl-closed-history"></table></div></div>
     </section>
 
     <section id="tab-history" class="panel">
       <div class="card">
-        <h2>
-          <span>Transaction History</span>
-          <span style="font-size:0.78rem;color:var(--muted);font-weight:400;">Live across all separated streams</span>
-        </h2>
+        <h2>Transaction History</h2>
         <div class="subtabs">
-          <button class="subtab-btn active" data-hist="all">All Together History</button>
+          <button class="subtab-btn active" data-hist="all">All Together</button>
           <button class="subtab-btn" data-hist="income">Income History</button>
           <button class="subtab-btn" data-hist="expense">Expense History</button>
         </div>
         <div class="filter-bar">
-          <input class="field" type="text" id="hist-search" placeholder="Search by note, person, stream, or date..." oninput="FA.renderHistory()" />
+          <input class="field" type="text" id="hist-search" placeholder="Search..." oninput="FA.renderHistory()" />
           <select class="field" id="hist-stream" style="max-width:210px" onchange="FA.renderHistory()">
-            <option value="all">All Streams</option>
-            <option value="Main">Main Income</option>
-            <option value="Fine">Fine Cases</option>
-            <option value="Other">Other / Pools</option>
-            <option value="Principal">Principal Direct</option>
+            <option value="all">All Streams</option><option value="Main">Main Income</option>
+            <option value="Fine">Fine Cases</option><option value="Temporary">Temporary Events</option>
+            <option value="Transfer">Transfers</option><option value="Personal">Personal Expense</option><option value="Principal">Principal Direct</option>
           </select>
         </div>
-        <div id="hist-all" class="hist-panel active"><div style="overflow-x:auto"><table id="tbl-hist-all"></table></div></div>
-        <div id="hist-income" class="hist-panel"><div style="overflow-x:auto"><table id="tbl-hist-income"></table></div></div>
-        <div id="hist-expense" class="hist-panel"><div style="overflow-x:auto"><table id="tbl-hist-expense"></table></div></div>
+        <div id="hist-all" class="hist-panel active"><table id="tbl-hist-all"></table></div>
+        <div id="hist-income" class="hist-panel"><table id="tbl-hist-income"></table></div>
+        <div id="hist-expense" class="hist-panel"><table id="tbl-hist-expense"></table></div>
       </div>
     </section>
 
     <section id="tab-calendar" class="panel">
-      <div class="card" style="margin-bottom:16px">
-        <h2>December 2026 — All Streams Combined (Read-Only)</h2>
-        <div class="cal-grid" id="cal-grid"></div>
-      </div>
-      <div class="card" id="cal-detail">
-        <h2>Click any day above to inspect all entries</h2>
-        <p style="font-size:0.85rem;color:var(--muted)">No day selected yet.</p>
-      </div>
+      <div class="card" style="margin-bottom:16px"><h2>December 2026</h2><div class="cal-grid" id="cal-grid"></div></div>
+      <div class="card" id="cal-detail"><h2>Select a day</h2></div>
     </section>
   </main>
-
   <script src="./js/store.js"></script>
   <script src="./js/engine.js"></script>
   <script src="./js/ui/verify.js"></script>
+  <script src="./js/ui/overview.js"></script>
   <script src="./js/ui/main-income.js"></script>
   <script src="./js/ui/fine-cases.js"></script>
-  <script src="./js/ui/other-pools.js"></script>
+  <script src="./js/ui/temporary-events.js"></script>
+  <script src="./js/ui/personal-expense.js"></script>
   <script src="./js/ui/principal-routing.js"></script>
   <script src="./js/ui/history.js"></script>
   <script src="./js/ui/calendar.js"></script>

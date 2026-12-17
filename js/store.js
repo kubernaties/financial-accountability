@@ -1,9 +1,9 @@
 window.FA = window.FA || {};
-
-FA.STORAGE_KEY = 'fa_full_state_v1';
+FA.STORAGE_KEY = 'fa_college_state_v5';
 
 FA.defaultState = {
   main: {
+    openingBalance: 0,
     collections: [
       { id: 1, date: '2026-12-03', note: 'Collection', amount: 700 },
       { id: 2, date: '2026-12-07', note: 'Collection', amount: 5500 },
@@ -28,24 +28,60 @@ FA.defaultState = {
     advances: [
       { id: 16, date: '2026-12-15', person: 'Khala', given: 2000, returned: 0 }
     ],
-    verify: { actual: 2000, lastChecked: '12/17/2026, 11:15:12 AM' }
+    changeLogs: [
+      // { id, date, direction: 'i_owe'|'they_owe', person, note, amount, settled }
+    ],
+    verify: { actual: 2000, lastChecked: '12/17/2026, 11:15:12 AM' },
+    accountability: { done: false, doneAt: '', note: '' }
   },
   fine: {
+    openingBalance: 0,
     collections: [],
     expenses: [],
-    verify: { actual: 0, lastChecked: 'Not checked yet' }
+    changeLogs: [],
+    verify: { actual: 0, lastChecked: 'Not checked yet' },
+    accountability: { done: false, doneAt: '', note: '' }
   },
-  other: {
+  temporary: {
+    openingBalance: 0,
+    events: [
+      { id: 201, date: '2026-12-17', eventName: 'Registration Fee (Sample)', note: 'Holding until submitted', received: 0, returnedOrSpent: 0, done: false }
+    ],
+    verify: { actual: 0, lastChecked: 'Not checked yet' },
+    accountability: { done: false, doneAt: '', note: '' }
+  },
+  personal: {
     entries: [],
-    principalDirect: [],
-    verify: { actual: 0, lastChecked: 'Not checked yet' }
-  }
+    accountability: { done: false, doneAt: '', note: '' }
+  },
+  principalDirect: [],
+  principalDirectAccountability: { done: false, doneAt: '', note: '' },
+  transfers: [
+    // { id, date, from: 'main'|'fine'|'temporary', to: 'main'|'fine'|'temporary', amount, note }
+  ],
+  accountabilityHistory: [
+    // { id, closedAt, label, snapshot, leftover, mode }
+  ],
+  lowBalanceThreshold: 1000
 };
 
 FA.loadState = function () {
   try {
     const raw = localStorage.getItem(FA.STORAGE_KEY);
-    return raw ? JSON.parse(raw) : structuredClone(FA.defaultState);
+    if (!raw) return structuredClone(FA.defaultState);
+    const p = JSON.parse(raw);
+    const d = structuredClone(FA.defaultState);
+    return {
+      ...d, ...p,
+      main: { ...d.main, ...(p.main || {}), accountability: { ...d.main.accountability, ...(p.main?.accountability || {}) }, changeLogs: p.main?.changeLogs || [] },
+      fine: { ...d.fine, ...(p.fine || {}), accountability: { ...d.fine.accountability, ...(p.fine?.accountability || {}) }, changeLogs: p.fine?.changeLogs || [] },
+      temporary: { ...d.temporary, ...(p.temporary || {}), accountability: { ...d.temporary.accountability, ...(p.temporary?.accountability || {}) } },
+      personal: { ...d.personal, ...(p.personal || {}), accountability: { ...d.personal.accountability, ...(p.personal?.accountability || {}) } },
+      principalDirect: p.principalDirect || [],
+      principalDirectAccountability: { ...d.principalDirectAccountability, ...(p.principalDirectAccountability || {}) },
+      transfers: p.transfers || [],
+      accountabilityHistory: p.accountabilityHistory || []
+    };
   } catch {
     return structuredClone(FA.defaultState);
   }
@@ -56,9 +92,4 @@ FA.state = FA.loadState();
 FA.save = function () {
   localStorage.setItem(FA.STORAGE_KEY, JSON.stringify(FA.state));
   if (typeof FA.renderAll === 'function') FA.renderAll();
-};
-
-FA.resetState = function () {
-  FA.state = structuredClone(FA.defaultState);
-  FA.save();
 };

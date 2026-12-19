@@ -155,16 +155,22 @@ export function openEntryModal(preset = {}, existing = null) {
         </div>
 
         <div class="field full" id="wrap-advance-kind" style="display:none">
-          <label>Advance type (3 options)</label>
-          <select name="advanceKind">
-            <option value="expectReturn" ${(existing?.handoverKind !== "expense" && existing?.handoverKind !== "expensePartial" && existing?.forExpense !== true && existing?.expectReturn !== false) ? "selected" : ""}>1) Expect full return — money comes back (NOT expense)</option>
-            <option value="forExpense" ${(existing?.handoverKind === "expense" || ((existing?.forExpense === true || existing?.expectReturn === false) && existing?.handoverKind !== "expensePartial")) ? "selected" : ""}>2) Full expense now — will NOT come back (counts as expense the moment you give)</option>
-            <option value="expensePartial" ${existing?.handoverKind === "expensePartial" ? "selected" : ""}>3) For expense + change may return — e.g. gave ৳200, he buys, returns change, expense = what he spent</option>
+          <label>Advance type</label>
+          <select name="advanceKind" id="f-advance-kind">
+            <option value="expectReturn" ${(existing?.handoverKind !== "expense" && existing?.handoverKind !== "noReturn" && existing?.handoverKind !== "expensePartial" && existing?.forExpense !== true && existing?.expectReturn !== false) ? "selected" : ""}>1) Expect full return — money comes back (stays in Still to hand over)</option>
+            <option value="noReturn" ${existing?.handoverKind === "noReturn" ? "selected" : ""}>2) No return — salary / paid out (cuts Still to hand over now)</option>
+            <option value="forExpense" ${(existing?.handoverKind === "expense" || existing?.handoverKind === "forExpense" || ((existing?.forExpense === true || existing?.expectReturn === false) && existing?.handoverKind !== "expensePartial" && existing?.handoverKind !== "noReturn")) ? "selected" : ""}>3) Full expense now — will NOT come back</option>
+            <option value="expensePartial" ${existing?.handoverKind === "expensePartial" ? "selected" : ""}>4) For expense + change may return</option>
           </select>
+          <div id="wrap-salary-month" style="margin-top:8px;display:${existing?.handoverKind === "noReturn" ? "block" : "none"}">
+            <label>Month (optional — e.g. salary month)</label>
+            <input type="month" name="salaryMonth" value="${esc(existing?.salaryMonth || "")}" placeholder="Optional">
+          </div>
           <p style="margin:6px 0 0;font-size:0.78rem;color:var(--text-dim)">
-            (1) Red — not in expense total until settled as spent.<br>
-            (2) Counts as expense immediately (voucher-style via advance).<br>
-            (3) Example: gave ৳200 → he spent ৳180 on product → change ৳20 back → expense ৳180.
+            (1) Expect return — does <strong>not</strong> cut Still to hand over until settled.<br>
+            (2) No return / salary — <strong>immediately</strong> cuts Still to hand over (optional month).<br>
+            (3) Full expense now — same effect as (2), counts as expense.<br>
+            (4) Partial: e.g. gave ৳200 → spent ৳180 → ৳20 back.
           </p>
         </div>
 
@@ -251,6 +257,16 @@ export function openEntryModal(preset = {}, existing = null) {
   if (ctSel) ctSel.addEventListener("change", syncFields);
   syncFields();
 
+  const advKindSel = document.getElementById("f-advance-kind");
+  const salaryWrap = document.getElementById("wrap-salary-month");
+  if (advKindSel && salaryWrap) {
+    const syncSalaryMonth = () => {
+      salaryWrap.style.display = advKindSel.value === "noReturn" ? "block" : "none";
+    };
+    advKindSel.addEventListener("change", syncSalaryMonth);
+    syncSalaryMonth();
+  }
+
   document.getElementById("m-cancel").onclick = closeModal;
   document.getElementById("m-cancel-2").onclick = closeModal;
 
@@ -318,14 +334,17 @@ export function openEntryModal(preset = {}, existing = null) {
       functionId: fd.get("functionId") || null,
       headingId: fd.get("headingId") || null,
       owner: (fd.get("owner") || "").trim() || null,
-      // Advance kind: expect return | full expense | expense with possible partial return
+      // Advance kind: expect return | no return (salary) | full expense | partial
       ...(function () {
         const isAdv = t === "held" || (t === "change" && (fd.get("changeTarget") || "") === "hold");
         const kind = isAdv ? (fd.get("advanceKind") || "expectReturn") : null;
+        const salaryMonth = isAdv ? (fd.get("salaryMonth") || "").trim() : "";
+        const cuts = kind === "noReturn" || kind === "forExpense";
         return {
           handoverKind: isAdv ? kind : (existing?.handoverKind || null),
           expectReturn: isAdv ? kind === "expectReturn" : (existing?.expectReturn ?? true),
-          forExpense: isAdv ? (kind === "forExpense" || kind === "expensePartial") : (existing?.forExpense ?? false)
+          forExpense: isAdv ? (cuts || kind === "expensePartial") : (existing?.forExpense ?? false),
+          salaryMonth: salaryMonth || (existing?.salaryMonth || null)
         };
       })(),
       principalKind: t === "principal" ? (fd.get("principalKind") || "toPrincipal") : (existing?.principalKind || null),
@@ -336,22 +355,30 @@ export function openEntryModal(preset = {}, existing = null) {
       versions: existing?.versions || []
     };
 
-    // Full expense advance (will NOT come back): count as expense the moment you give
-    if (!existing && record.handoverKind === "forExpense" && (record.type === "held" || (record.type === "change" && record.changeTarget === "hold"))) {
+    // No-return (salary/paid) or full expense: count as spent the moment you give → cuts Still to hand over
+    if (!existing && (record.handoverKind === "forExpense" || record.handoverKind === "noReturn") && (record.type === "held" || (record.type === "change" && record.changeTarget === "hold"))) {
       const spentAmt = Math.round((Number(record.amount) || 0) * 100) / 100;
       if (spentAmt > 0) {
+        const spentNote = record.handoverKind === "noReturn"
+          ? (record.salaryMonth ? `No return (salary/paid) · ${record.salaryMonth}` : "No return — cuts Still to hand over")
+          : "Full expense at give-out — not coming back";
         record.returns = [{
           id: uid("RT"),
           amount: spentAmt,
           kind: "spent",
           date: record.date,
           channel: record.channel || "cash",
-          note: "Full expense at give-out — not coming back",
+          note: spentNote,
           createdAt: new Date().toISOString()
         }];
         record.settled = true;
         record.expectReturn = false;
         record.forExpense = true;
+        if (record.handoverKind === "noReturn" && !record.note) {
+          record.note = record.salaryMonth
+            ? `Salary / paid out — no return · ${record.salaryMonth}`
+            : "Paid out — no return expected";
+        }
       }
     }
 

@@ -358,7 +358,10 @@ export function renderDashboard(container) {
     <div class="section-box acct-eq-box" style="border-color:rgba(56,189,248,0.4);background:rgba(56,189,248,0.06)">
       <div class="section-head">
         <h3 class="section-title">Accountability picture — ${boardLabel}</h3>
-        <span class="pill sky">${boardLabel} only</span>
+        <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">
+          <span class="pill sky">${boardLabel} only</span>
+          <button type="button" class="btn sm primary" id="btn-print-summary" title="Print full accountability summary">🖨 Print summary</button>
+        </div>
       </div>
       <p style="margin:0 0 12px;font-size:0.82rem;color:var(--text-soft)">
         Clear running total for this board. Advance given out + expenses = money that left your hand. Then what was already handed to Principal, and what is still to hand over.
@@ -707,6 +710,29 @@ export function renderDashboard(container) {
   ` : "";
   // Fine board stand-alone summary (no Main connection)
   const fineLeft = Math.round((metrics.availableBalance || 0) * 100) / 100;
+  const fineCarry = state.boards?.fine?.carry || {};
+  const fineCarryHold = Math.round(((Number(fineCarry.pendingHold) || 0) + (Number(fineCarry.heldMoney) || 0)) * 100) / 100;
+  const fineOpenHold = Math.round(Math.max(0, (metrics.stillToGetBack || 0) - fineCarryHold) * 100) / 100;
+  const fineOpenHoldEntries = (state.entries || []).filter(
+    e => e.board === "fine" && !e.deletedAt && !e.closedId &&
+      (e.type === "held" || (e.type === "change" && (e.changeTarget || "hold") === "hold")) &&
+      changeStatus(e).outstanding > 0.004
+  );
+  const fineCarryHint = (metrics.stillToGetBack || 0) > 0.004 ? `
+      <div style="margin-top:10px;padding:10px 12px;border-radius:10px;background:rgba(251,146,60,0.1);border:1px solid rgba(251,146,60,0.35);font-size:0.82rem;color:var(--text-soft)">
+        <strong style="color:#fdba74">Where does Given out ${fmtMoney(metrics.stillToGetBack)} come from?</strong>
+        <ul style="margin:6px 0 0;padding-left:18px">
+          <li>Open give-out entries on Fine ledger: <strong>${fmtMoney(fineOpenHold)}</strong>
+            ${fineOpenHoldEntries.length ? `· ${fineOpenHoldEntries.length} row(s)` : "· none visible"}</li>
+          <li>Carry from last Accountability Done (no open entry): <strong>${fmtMoney(fineCarryHold)}</strong></li>
+        </ul>
+        ${fineCarryHold > 0.004 ? `
+          <p style="margin:8px 0 0">Carry is left over from a previous close — it is not a new ledger line, so History may look empty for it.</p>
+          <button type="button" class="btn sm amber" id="btn-clear-fine-carry-hold" style="margin-top:8px">Clear Fine carry given-out (${fmtMoney(fineCarryHold)})</button>
+        ` : fineOpenHoldEntries.length ? `
+          <p style="margin:8px 0 0">Open the <strong>Ledger</strong> tab (Fine board) or settle the open give-out rows. Use “No return” if that money should not stay outstanding.</p>
+        ` : ""}
+      </div>` : "";
   const fineSimpleHtml = board === "fine" ? `
     <div class="section-box" style="border-color:rgba(245,158,11,0.4);background:rgba(245,158,11,0.07)">
       <div class="section-head">
@@ -731,6 +757,7 @@ export function renderDashboard(container) {
         &nbsp;−&nbsp; <strong>given out</strong> ${fmtMoney(metrics.stillToGetBack || 0)}
         &nbsp;=&nbsp; <strong style="color:#34d399">left ${fmtMoney(fineLeft)}</strong>
       </div>
+      ${fineCarryHint}
     </div>
     ${secondaryFinesHtml}
   ` : "";
@@ -783,10 +810,13 @@ export function renderDashboard(container) {
 
         ${quickMode === "hold" ? `
         <select id="ie-adv-kind" class="ie-cat" aria-label="Advance type" title="What kind of advance">
-          <option value="expectReturn">1) Expect full return (not expense)</option>
-          <option value="forExpense">2) Full expense now — will NOT come back</option>
-          <option value="expensePartial">3) For expense + change may return (e.g. 200→180 spent + 20 back)</option>
-        </select>` : ""}
+          <option value="expectReturn">1) Expect full return (stays in Still to hand over)</option>
+          <option value="noReturn">2) No return — salary / paid out (cuts Still to hand over now)</option>
+          <option value="forExpense">3) Full expense now — will NOT come back</option>
+          <option value="expensePartial">4) For expense + change may return</option>
+        </select>
+        <input type="month" id="ie-salary-month" class="ie-cat" style="display:none;max-width:140px" title="Optional month (e.g. salary month)" aria-label="Optional month">
+        ` : ""}
 
         <button type="submit" class="btn primary" style="white-space:nowrap">+ Save</button>
         <button type="button" class="btn sm" id="btn-more-entry" title="Open full modal with Event, Voucher No., or Student Change">More…</button>
@@ -798,6 +828,7 @@ export function renderDashboard(container) {
       <button class="btn" data-quick="transfer">⇄ Channel Transfer</button>
       <button class="btn" id="btn-manage-fns">⚙ Functions &amp; Headings</button>
       <button class="btn ${layoutEditMode ? "sky" : ""}" id="btn-toggle-edit-layout">${layoutEditMode ? "✔ Done Layout" : "✎ Customize Layout"}</button>
+      <button class="btn primary" id="btn-print-summary-bar" title="Print accountability summary">🖨 Print summary</button>
       <button class="btn danger" id="btn-close-acc" style="margin-left:auto">✔ Accountability Done</button>
     </div>
 
@@ -903,6 +934,18 @@ export function renderDashboard(container) {
     renderDashboard(container);
     setTimeout(() => document.getElementById("ie-amt")?.focus(), 15);
   };
+  const advKindSel = document.getElementById("ie-adv-kind");
+  const salaryMonthInp = document.getElementById("ie-salary-month");
+  if (advKindSel && salaryMonthInp) {
+    const syncMonth = () => {
+      const show = advKindSel.value === "noReturn";
+      salaryMonthInp.style.display = show ? "" : "none";
+      salaryMonthInp.placeholder = "Month (optional)";
+      if (!show) salaryMonthInp.value = "";
+    };
+    advKindSel.onchange = syncMonth;
+    syncMonth();
+  }
 
   const sessSel = document.getElementById("ie-sess");
   if (sessSel) {
@@ -964,17 +1007,34 @@ export function renderDashboard(container) {
       baseEntry.note = note || "Advance given out";
       baseEntry.returns = [];
       const advKind = document.getElementById("ie-adv-kind")?.value || "expectReturn";
+      const salaryMonth = (document.getElementById("ie-salary-month")?.value || "").trim();
       baseEntry.handoverKind = advKind;
       baseEntry.expectReturn = advKind === "expectReturn";
-      baseEntry.forExpense = advKind === "forExpense" || advKind === "expensePartial";
-      if (advKind === "forExpense") {
+      // noReturn + forExpense: money will not come back → counts as expense now → cuts Still to hand over
+      const cutsStillToHand = advKind === "noReturn" || advKind === "forExpense";
+      baseEntry.forExpense = cutsStillToHand || advKind === "expensePartial";
+      if (salaryMonth) baseEntry.salaryMonth = salaryMonth;
+      if (advKind === "noReturn") {
+        baseEntry.category = baseEntry.category || "Salary / no return";
+        if (salaryMonth) {
+          baseEntry.note = [note || "Salary / paid out — no return", `Month ${salaryMonth}`].filter(Boolean).join(" · ");
+        } else {
+          baseEntry.note = note || "Paid out — no return expected";
+        }
+      }
+      if (cutsStillToHand) {
         const spentAmt = Math.round(amt * 100) / 100;
+        const spentNote = advKind === "noReturn"
+          ? (salaryMonth ? `No return (salary/paid) · ${salaryMonth}` : "No return — cuts Still to hand over")
+          : "Full expense at give-out — not coming back";
         baseEntry.returns = [{
           id: uid("RT"), amount: spentAmt, kind: "spent", date: baseEntry.date,
-          channel: channel, note: "Full expense at give-out — not coming back",
+          channel: channel, note: spentNote,
           createdAt: new Date().toISOString()
         }];
         baseEntry.settled = true;
+        baseEntry.expectReturn = false;
+        baseEntry.forExpense = true;
       }
     }
 
@@ -1039,6 +1099,31 @@ export function renderDashboard(container) {
       renderDashboard(container);
     };
   });
+
+  // Clear Fine carry given-out (phantom balance after Accountability Done)
+  const clearFineCarryBtn = document.getElementById("btn-clear-fine-carry-hold");
+  if (clearFineCarryBtn) {
+    clearFineCarryBtn.onclick = () => {
+      const carry = state.boards.fine.carry || {};
+      const amt = Math.round(((Number(carry.pendingHold) || 0) + (Number(carry.heldMoney) || 0)) * 100) / 100;
+      if (!(amt > 0)) return;
+      if (!confirm(`Clear Fine carry given-out of ${fmtMoney(amt)}?\n\nUse only if this is an old leftover with no real person still holding Fine cash. This is logged in history.`)) return;
+      const before = structuredCloneSafe(carry);
+      state.boards.fine.carry = {
+        ...carry,
+        pendingHold: 0,
+        heldMoney: 0
+      };
+      commit("Cleared Fine carry given-out", fmtMoney(amt), "fine", {
+        entityType: "boardCarry",
+        entityId: "fine",
+        before,
+        after: structuredCloneSafe(state.boards.fine.carry)
+      });
+      showToast(`Cleared Fine carry given-out ${fmtMoney(amt)}`);
+      renderDashboard(container);
+    };
+  }
 
   // Fine ↔ Main loans removed — boards are fully separate. Team/temp borrows stay available if UI is shown.
   const loanCardAdd = document.getElementById("btn-loan-card-add");
@@ -1152,6 +1237,13 @@ export function renderDashboard(container) {
     printBtn.onclick = () => window.print();
   }
 
+  // Full accountability summary print (clean page for Principal / records)
+  const openPrint = () => openAccountabilityPrintSummary(board, metrics);
+  const printSumBtn = document.getElementById("btn-print-summary");
+  if (printSumBtn) printSumBtn.onclick = openPrint;
+  const printSumBar = document.getElementById("btn-print-summary-bar");
+  if (printSumBar) printSumBar.onclick = openPrint;
+
   const addCardBtn = document.getElementById("btn-add-card");
   if (addCardBtn) addCardBtn.onclick = () => openFormulaCardModal(null);
 
@@ -1223,6 +1315,185 @@ export function renderDashboard(container) {
  * Records (1) unpaid borrow IOU so Fine still “owns” the money until repaid,
  * and optionally (2) the Main expense in the same step so nothing is lost.
  */
+/**
+ * Printable accountability summary for one board (Main or Fine).
+ * Opens a clean window with the equation, breakdowns, open advances, and sign lines.
+ */
+function openAccountabilityPrintSummary(board, metrics) {
+  const m = metrics || computeBoardMetrics(board);
+  const label = board === "fine" ? "Fine" : "Main";
+  const givenOut = m.stillToGetBack || 0;
+  const expenses = m.expenses || 0;
+  const totalOut = Math.round((givenOut + expenses) * 100) / 100;
+  const handed = m.handedOverTotal || 0;
+  const stillTo = m.stillToGivePrincipal || 0;
+  const collected = m.collection || 0;
+  const left = m.availableBalance || 0;
+  const printedAt = new Date().toLocaleString();
+  const day = todayStr();
+
+  // Open advances still out (expect return)
+  const openAdvances = (state.entries || []).filter(
+    e => e.board === board && !e.closedId && !e.deletedAt &&
+      (e.type === "held" || (e.type === "change" && (e.changeTarget || "hold") === "hold"))
+  );
+  const advanceRows = [];
+  for (const e of openAdvances) {
+    const st = changeStatus(e);
+    if (st.outstanding <= 0.004) continue;
+    const noReturn = e.forExpense === true || e.expectReturn === false || e.handoverKind === "noReturn" || e.handoverKind === "forExpense";
+    if (noReturn && st.outstanding <= 0.004) continue;
+    advanceRows.push({
+      who: (e.holder || e.note || "Unknown").trim() || "Unknown",
+      amount: st.outstanding,
+      date: e.date || "",
+      kind: e.handoverKind === "noReturn" ? "No return" : (noReturn ? "For expense" : "Expect return"),
+      month: e.salaryMonth || "",
+      note: e.note || e.reason || ""
+    });
+  }
+
+  // Expense categories
+  const expCats = Object.entries(m.expenseCats || {})
+    .filter(([, a]) => (Number(a) || 0) > 0.004)
+    .sort((a, b) => b[1] - a[1])
+    .slice(0, 15);
+
+  // Recent principal handovers (open cycle)
+  const principalRows = (state.entries || [])
+    .filter(e => e.board === board && e.type === "principal" && !e.deletedAt && !e.closedId)
+    .slice(0, 12)
+    .map(e => ({
+      date: e.date || "",
+      amount: Number(e.amount) || 0,
+      note: e.note || "",
+      receivedBy: e.receivedBy || "",
+      receipt: e.receiptNo || ""
+    }));
+
+  const cash = m.cashInHand || 0;
+  const mobile = m.mobileBalance || 0;
+  const bank = m.bankBalance || 0;
+
+  const html = `<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>${label} Accountability Summary — ${day}</title>
+  <style>
+    * { box-sizing: border-box; }
+    body { font-family: system-ui, -apple-system, Segoe UI, Roboto, sans-serif; color: #111; margin: 24px; font-size: 13px; line-height: 1.45; }
+    h1 { font-size: 1.35rem; margin: 0 0 4px; }
+    h2 { font-size: 1rem; margin: 18px 0 8px; border-bottom: 1px solid #ccc; padding-bottom: 4px; }
+    .meta { color: #444; margin-bottom: 16px; }
+    table { width: 100%; border-collapse: collapse; margin: 8px 0 12px; }
+    th, td { border: 1px solid #ccc; padding: 6px 8px; text-align: left; }
+    th { background: #f3f4f6; font-weight: 600; }
+    td.num, th.num { text-align: right; font-variant-numeric: tabular-nums; }
+    .eq { width: 100%; max-width: 520px; }
+    .eq td:last-child { font-weight: 600; }
+    .sum-row td { background: #f9fafb; font-weight: 700; }
+    .highlight td { background: #fff7ed; font-weight: 700; }
+    .grid { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
+    .box { border: 1px solid #ccc; border-radius: 6px; padding: 10px 12px; }
+    .sign { display: grid; grid-template-columns: 1fr 1fr; gap: 40px; margin-top: 36px; }
+    .sign div { border-top: 1px solid #333; padding-top: 6px; min-height: 56px; }
+    .muted { color: #666; font-size: 0.9em; }
+    @media print {
+      body { margin: 12px; }
+      .no-print { display: none !important; }
+    }
+  </style>
+</head>
+<body>
+  <button class="no-print" onclick="window.print()" style="padding:8px 14px;margin-bottom:12px;cursor:pointer">Print / Save as PDF</button>
+  <h1>${label} board — Accountability Summary</h1>
+  <div class="meta">Date of summary: <strong>${day}</strong> · Printed: ${printedAt} · Board: <strong>${label} only</strong> (not mixed with ${label === "Main" ? "Fine" : "Main"})</div>
+
+  <h2>1. Running totals</h2>
+  <table class="eq">
+    <tr><td>Collected (this board)</td><td class="num">${fmtMoney(collected)}</td></tr>
+    <tr><td>Advance given out (not with me)</td><td class="num">${fmtMoney(givenOut)}</td></tr>
+    <tr><td>+ All expenses</td><td class="num">${fmtMoney(expenses)}</td></tr>
+    <tr class="sum-row"><td>= Total out of hand</td><td class="num">${fmtMoney(totalOut)}</td></tr>
+    <tr><td>Already handed to Principal</td><td class="num">${fmtMoney(handed)}</td></tr>
+    <tr class="highlight"><td>Still to hand over</td><td class="num">${fmtMoney(stillTo)}</td></tr>
+    <tr class="sum-row"><td>Left with me now</td><td class="num">${fmtMoney(left)}</td></tr>
+  </table>
+  <p class="muted">Given out ${fmtMoney(givenOut)} + Expenses ${fmtMoney(expenses)} = Total out ${fmtMoney(totalOut)} · Handed ${fmtMoney(handed)} · Still to hand over ${fmtMoney(stillTo)}</p>
+
+  <div class="grid">
+    <div class="box">
+      <h2 style="margin-top:0">2. Channels (left with me)</h2>
+      <table>
+        <tr><td>Hand cash</td><td class="num">${fmtMoney(cash)}</td></tr>
+        <tr><td>Mobile (bKash / Nagad)</td><td class="num">${fmtMoney(mobile)}</td></tr>
+        <tr><td>Bank</td><td class="num">${fmtMoney(bank)}</td></tr>
+        <tr class="sum-row"><td>Total available</td><td class="num">${fmtMoney(left)}</td></tr>
+      </table>
+    </div>
+    <div class="box">
+      <h2 style="margin-top:0">3. Expense categories</h2>
+      ${expCats.length ? `<table>
+        <thead><tr><th>Category</th><th class="num">Amount</th></tr></thead>
+        <tbody>
+          ${expCats.map(([c, a]) => `<tr><td>${esc(c)}</td><td class="num">${fmtMoney(a)}</td></tr>`).join("")}
+          <tr class="sum-row"><td>Total expenses</td><td class="num">${fmtMoney(expenses)}</td></tr>
+        </tbody>
+      </table>` : `<p class="muted">No expenses recorded on this board.</p>`}
+    </div>
+  </div>
+
+  <h2>4. Advance given out — still open</h2>
+  ${advanceRows.length ? `<table>
+    <thead><tr><th>Date</th><th>Who</th><th>Kind</th><th>Month</th><th>Note</th><th class="num">Outstanding</th></tr></thead>
+    <tbody>
+      ${advanceRows.map(r => `<tr>
+        <td>${esc(r.date)}</td>
+        <td>${esc(r.who)}</td>
+        <td>${esc(r.kind)}</td>
+        <td>${esc(r.month || "—")}</td>
+        <td>${esc(r.note)}</td>
+        <td class="num">${fmtMoney(r.amount)}</td>
+      </tr>`).join("")}
+      <tr class="sum-row"><td colspan="5">Total still out</td><td class="num">${fmtMoney(givenOut)}</td></tr>
+    </tbody>
+  </table>` : `<p class="muted">No open advances on this board.</p>`}
+
+  <h2>5. Handed to Principal (recent, open cycle)</h2>
+  ${principalRows.length ? `<table>
+    <thead><tr><th>Date</th><th>Received by</th><th>Receipt</th><th>Note</th><th class="num">Amount</th></tr></thead>
+    <tbody>
+      ${principalRows.map(r => `<tr>
+        <td>${esc(r.date)}</td>
+        <td>${esc(r.receivedBy || "—")}</td>
+        <td>${esc(r.receipt || "—")}</td>
+        <td>${esc(r.note)}</td>
+        <td class="num">${fmtMoney(r.amount)}</td>
+      </tr>`).join("")}
+      <tr class="sum-row"><td colspan="4">Total handed (open cycle)</td><td class="num">${fmtMoney(handed)}</td></tr>
+    </tbody>
+  </table>` : `<p class="muted">No principal handovers in the open cycle.</p>`}
+
+  <div class="sign">
+    <div><strong>Prepared by</strong><br><span class="muted">Name &amp; signature</span></div>
+    <div><strong>Received / checked by Principal</strong><br><span class="muted">Name, date &amp; signature</span></div>
+  </div>
+  <p class="muted" style="margin-top:20px">This is a personal accountability record for the ${label} board only. It does not move real money.</p>
+  <script>setTimeout(function(){ window.print(); }, 300);</script>
+</body>
+</html>`;
+
+  const w = window.open("", "_blank", "noopener,noreferrer,width=900,height=1000");
+  if (!w) {
+    showToast("Allow pop-ups to print the summary", "error");
+    return;
+  }
+  w.document.open();
+  w.document.write(html);
+  w.document.close();
+}
+
 function openCrossPoolBorrowModal(onDone, presetSource = null) {
   const allPools = (state.holdingPools || []).filter(p => !p.deletedAt && !p.closedAt);
   const secFines = allPools.filter(p => p.kind === "secondaryFine");

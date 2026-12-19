@@ -1,11 +1,13 @@
 {
-  "name": "Financial Accountability — College Job v5",
-  "short_name": "FinAccount v5",
-  "start_url": "./index.html",
+  "name": "Financial Accountability Studio",
+  "description": "Personal proof record of college money collected, spent and handed to the principal — shows where every penny is.",
+  "short_name": "FinAccount",
+  "start_url": "./",
+  "scope": "./",
   "display": "standalone",
   "background_color": "#0b1120",
   "theme_color": "#0b1120",
   "icons": [
-    { "src": "./icons/icon.svg", "sizes": "any", "type": "image/svg+xml" }
+    {"src": "./icons/icon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any"}
   ]
 }

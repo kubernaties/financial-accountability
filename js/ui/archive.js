@@ -201,15 +201,19 @@ export function renderArchive(container) {
       </div>
       ${deletedCount === 0 ? `<p style="font-size:0.83rem;color:var(--text-dim)">No soft-deleted items.</p>` : `
         <div class="deleted-stack">
-          ${deletedEntries.length ? `<div class="deleted-group-label">College ledger entries</div>` : ""}
-          ${deletedEntries.map(e => `
-            <div class="deleted-row">
+          ${(() => {
+            const mainDel = deletedEntries.filter(e => e.board !== "fine");
+            const fineDel = deletedEntries.filter(e => e.board === "fine");
+            const row = e => `<div class="deleted-row">
               <div>
                 <strong>${esc(e.board || "")} · ${esc(e.type || "")} · ${fmtMoney(e.amount)}</strong>
-                <div class="iou-meta">${esc(e.note || e.category || "")} · ${esc(e.date || "")}</div>
+                <div class="iou-meta">${esc(e.note || e.category || "")} · ${esc(e.date || "")}${Array.isArray(e.versions) && e.versions.length ? ` · ${e.versions.length} edit version(s)` : ""}</div>
               </div>
               <button type="button" class="btn sm emerald restore-btn" data-kind="entries" data-id="${esc(e.id)}">Restore</button>
-            </div>`).join("")}
+            </div>`;
+            return (mainDel.length ? `<div class="deleted-group-label">Main board entries</div>${mainDel.map(row).join("")}` : "")
+              + (fineDel.length ? `<div class="deleted-group-label">Fine board entries</div>${fineDel.map(row).join("")}` : "");
+          })()}
           ${deletedPools.length ? `<div class="deleted-group-label">Team pools</div>` : ""}
           ${deletedPools.map(e => `
             <div class="deleted-row">
@@ -249,9 +253,13 @@ export function renderArchive(container) {
       const id = btn.dataset.id;
       const col = state[kind];
       if (!Array.isArray(col)) return;
-      const boardFor = kind === "personalExpenses" ? "personal" : board;
+      const item = col.find(x => x.id === id);
+      // Always log restore against the item's own board so Main/Fine history stay separate
+      let boardFor = board;
+      if (kind === "personalExpenses") boardFor = "personal";
+      else if (item?.board === "fine" || item?.board === "main") boardFor = item.board;
       if (softRestoreEntity(col, id, kind, boardFor)) {
-        showToast(kind === "personalExpenses" ? "Personal item restored" : "Restored — college history kept", "success");
+        showToast(kind === "personalExpenses" ? "Personal item restored" : `Restored to ${boardFor} — full history kept`, "success");
         renderArchive(container);
       }
     };

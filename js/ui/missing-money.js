@@ -30,17 +30,8 @@ export function buildMissingMoneyHtml(t) {
   ];
   const w = t.window;
 
-  // Fine-specific: missing cash is often money took for expense / loan to Main — surface that first
-  const fineLoanHint = (t.board === "fine" && t.missing > 0)
-    ? `<div class="mm-block" style="border:1px solid rgba(245,158,11,0.45);background:rgba(245,158,11,0.08);border-radius:10px;padding:10px;margin-bottom:10px">
-        <div class="mm-label" style="color:#fbbf24">Fine cash short — check money took for expense first</div>
-        <p style="margin:4px 0 0;font-size:0.84rem;color:var(--text-soft)">
-          Fine has <strong>no own expenses</strong>. If Fine cash was took for expense, record it with
-          <strong>＋ Fine money took for expense / Main took</strong>. That creates a loan: Fine still owns the money until returned.
-          Physical Fine stays completely separate from Main. Open took amounts appear under “Fine money took for expense”.
-        </p>
-      </div>`
-    : "";
+  // Fine is a full separate board — missing cash is checked the same way as Main
+  const fineLoanHint = "";
 
   return `
   <section class="mm-box ${tone}">

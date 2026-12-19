@@ -16,7 +16,7 @@ export function buildExpenseDivisionHtml(d) {
 
   // ——— Three-bucket visual (Main board only — this is the clear picture the owner asked for) ———
   let bucketsHtml = "";
-  if (d.board === "main" && (pos(b.realExpense) || pos(b.expectReturn) || pos(b.pendingForExpense))) {
+  if ((d.board === "main" || d.board === "fine") && (pos(b.realExpense) || pos(b.expectReturn) || pos(b.pendingForExpense))) {
     const listRows = (list) => list.length
       ? list.slice(0, 8).map(x => {
           const age = loanAgeInfo(x.date);
@@ -34,7 +34,7 @@ export function buildExpenseDivisionHtml(d) {
     bucketsHtml = `
     <div class="section-box money-buckets-box">
       <div class="section-head">
-        <h3 class="section-title">Money picture — Main (visual calculation)</h3>
+        <h3 class="section-title">Money picture — ${nm} (visual calculation)</h3>
         <span class="pill">${fmtMoney(b.moneyLeftMain)} left the board</span>
       </div>
       <p style="margin:0 0 12px;font-size:0.8rem;color:var(--text-soft)">
@@ -75,24 +75,28 @@ export function buildExpenseDivisionHtml(d) {
     </div>`;
   }
 
-  // Fine board: separate from Main — can have its own expenses; loans to Main stay expect-return
+  // Fine board: full peer of Main — no cross-board loans or transfers
   if (d.board === "fine") {
     const eqFine = [
-      ["Fine total (collected)", q.collected, "plus"],
-      ["Fine board expenses", -(q.expenses || 0), "minus"],
-      ["Fine money lent / given out", -q.givenOut, "minus"]
+      ["Collected", q.collected, "plus"],
+      ["Voucher expenses", -(q.voucherExpenses || 0), "minus"],
+      ["Advance spent", -(q.advanceSpentExpenses || 0), "minus"],
+      ["Total expenses", -(q.expenses || 0), "minus"],
+      ["Handed over", -q.handedOver, "minus"],
+      ["Given out, still to get back", -q.givenOut, "minus"]
     ].filter(r => pos(Math.abs(r[1])));
-    return bucketsHtml || `
+    if (!eqFine.length && !bucketsHtml) return "";
+    return (bucketsHtml || "") + `
     <div class="section-box expdiv-box">
-      <div class="section-head"><h3 class="section-title">Fine — total & left (separate from Main)</h3>
+      <div class="section-head"><h3 class="section-title">Fine — expenses & what I still have</h3>
         <span class="pill emerald">${fmtMoney(q.collected)} collected</span>
         <span class="pill ${q.left < 0 ? "rose" : "emerald"}">${fmtMoney(q.left)} left</span></div>
       <p style="margin:0 0 8px;font-size:0.82rem;color:var(--text-soft)">
-        Fine stays separate from Main. You can record <strong>expenses from Fine</strong> here, or loan Fine cash to Main (expect return). Later you can move Fine expenses to Main and restore Fine.
+        Fine is a full board on its own (collection, expenses, handover, advances). No link to Main.
       </p>
-      ${eqFine.length ? `<div class="mm-label">How Fine stands</div>
-        ${eqFine.map(([l, a]) => `<div class="mm-row"><span>${esc(l)}</span><strong class="mm-amt ${a < 0 ? "out" : "in"}">${a < 0 ? "−" : ""}${fmtMoney(Math.abs(a))}</strong></div>`).join("")}
-        <div class="mm-row expdiv-total"><span>Still with Fine</span><strong>${fmtMoney(q.left)}</strong></div>` : ""}
+      <div class="mm-label">How Fine stands</div>
+      ${eqFine.map(([l, a]) => `<div class="mm-row"><span>${esc(l)}</span><strong class="mm-amt ${a < 0 ? "out" : "in"}">${a < 0 ? "−" : ""}${fmtMoney(Math.abs(a))}</strong></div>`).join("")}
+      <div class="mm-row expdiv-total"><span>Still with Fine</span><strong>${fmtMoney(q.left)}</strong></div>
     </div>`;
   }
 

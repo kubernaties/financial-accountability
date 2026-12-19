@@ -106,8 +106,6 @@ export function renderApp() {
       }
       state.activeBoard = target;
       if (activeTab === "personal" || activeTab === "holding") activeTab = "dashboard";
-      // Fine board only supports income + expense in the quick bar
-      if (target === "fine" && quickMode !== "income" && quickMode !== "expense") quickMode = "income";
       commit("", "", state.activeBoard);
       renderApp();
     };
@@ -346,7 +344,55 @@ export function renderDashboard(container) {
   const mainTrackMessage = ht.status === "leftover_fine"
     ? "Main income, expenses, and principal handover line up. Any extra cash is Fine’s — check Fine board (completely separate)."
     : ht.message;
+
+  // Core accountability equation (same shape on Main and Fine — boards never mix)
+  const givenOutAmt = metrics.stillToGetBack || 0;
+  const allExpensesAmt = metrics.expenses || 0;
+  const totalOutAmt = Math.round((givenOutAmt + allExpensesAmt) * 100) / 100;
+  const handedPrincipalAmt = metrics.handedOverTotal || 0;
+  const stillToHandAmt = metrics.stillToGivePrincipal || 0;
+  const collectedAmt = metrics.collection || 0;
+  const leftWithMeAmt = metrics.availableBalance || 0;
+  const boardLabel = board === "fine" ? "Fine" : "Main";
+  const accountabilityCardHtml = `
+    <div class="section-box acct-eq-box" style="border-color:rgba(56,189,248,0.4);background:rgba(56,189,248,0.06)">
+      <div class="section-head">
+        <h3 class="section-title">Accountability picture — ${boardLabel}</h3>
+        <span class="pill sky">${boardLabel} only</span>
+      </div>
+      <p style="margin:0 0 12px;font-size:0.82rem;color:var(--text-soft)">
+        Clear running total for this board. Advance given out + expenses = money that left your hand. Then what was already handed to Principal, and what is still to hand over.
+      </p>
+      <div class="acct-eq-grid">
+        <div class="acct-eq-col">
+          <div class="acct-eq-row"><span>Advance given out (not with me)</span><strong class="neg">${fmtMoney(givenOutAmt)}</strong></div>
+          <div class="acct-eq-row"><span>+ All expenses</span><strong class="neg">${fmtMoney(allExpensesAmt)}</strong></div>
+          <div class="acct-eq-row acct-eq-sum"><span>= Total out of hand</span><strong class="neg">${fmtMoney(totalOutAmt)}</strong></div>
+        </div>
+        <div class="acct-eq-col">
+          <div class="acct-eq-row"><span>Already handed to Principal</span><strong class="neg">${fmtMoney(handedPrincipalAmt)}</strong></div>
+          <div class="acct-eq-row acct-eq-sum"><span>Still to hand over</span><strong class="amber">${fmtMoney(stillToHandAmt)}</strong></div>
+        </div>
+        <div class="acct-eq-col">
+          <div class="acct-eq-row"><span>Collected (this board)</span><strong class="pos">${fmtMoney(collectedAmt)}</strong></div>
+          <div class="acct-eq-row acct-eq-sum"><span>Left with me now</span><strong class="pos">${fmtMoney(leftWithMeAmt)}</strong></div>
+        </div>
+      </div>
+      <div class="acct-eq-formula">
+        <span>Given out ${fmtMoney(givenOutAmt)}</span>
+        <span class="op">+</span>
+        <span>Expenses ${fmtMoney(allExpensesAmt)}</span>
+        <span class="op">=</span>
+        <strong>Total out ${fmtMoney(totalOutAmt)}</strong>
+        <span class="sep">·</span>
+        <span>Handed ${fmtMoney(handedPrincipalAmt)}</span>
+        <span class="sep">·</span>
+        <strong style="color:var(--amber)">Still to hand over ${fmtMoney(stillToHandAmt)}</strong>
+      </div>
+    </div>`;
+
   const handoverTrackHtml = board === "main" ? `
+    ${accountabilityCardHtml}
     <div class="section-box handover-track-box" style="border-color:${mainTrackStatus === "ok" ? "rgba(16,185,129,0.45)" : mainTrackStatus === "short" ? "rgba(244,63,94,0.45)" : "rgba(245,158,11,0.45)"};background:${mainTrackStatus === "ok" ? "rgba(16,185,129,0.08)" : mainTrackStatus === "short" ? "rgba(244,63,94,0.08)" : "rgba(245,158,11,0.08)"}">
       <div class="section-head">
         <h3 class="section-title">${mainTrackStatus === "ok" ? "Main money track" : statusTitle}</h3>
@@ -368,37 +414,8 @@ export function renderDashboard(container) {
     </div>
   ` : "";
 
-  const fineTrackHtml = board === "fine" ? `
-    <div class="section-box" style="border-color:rgba(245,158,11,0.4);background:rgba(245,158,11,0.06);margin-bottom:12px">
-      <div class="section-head">
-        <h3 class="section-title">Fine money track (separate from Main)</h3>
-        <span class="pill ${ht.fineStatus === "ok" ? "emerald" : ht.fineStatus === "short" ? "rose" : "amber"}">${esc(ht.fineStatus === "ok" ? "Clear" : ht.fineStatus)}</span>
-      </div>
-      <p style="margin:0 0 8px;font-size:0.8rem;color:var(--text-soft)">${esc(ht.fineMessage)}</p>
-      <div class="mm-row"><span>Fine total (collected)</span><strong class="mm-amt in">${fmtMoney(ht.fineCollected)}</strong></div>
-      <div class="mm-row"><span>Fine money took for expense</span><strong class="mm-amt out">${ht.mainTookFine > 0.004 ? "−" + fmtMoney(ht.mainTookFine) : fmtMoney(0)}</strong></div>
-      <div class="mm-row"><span>Total expense / took</span><strong class="mm-amt out">${fmtMoney(ht.mainTookFine)}</strong></div>
-      <div class="mm-row"><span>How much left</span><strong style="color:#34d399">${fmtMoney(Math.round((ht.fineCollected - ht.mainTookFine) * 100) / 100)}</strong></div>
-      <div class="mm-row"><span>Expected in Fine drawer</span><strong>${fmtMoney(ht.fineExpectedDrawer)}</strong></div>
-      <div class="mm-row"><span>Physical Fine (own count)</span><strong>${ht.physicalFine != null ? fmtMoney(ht.physicalFine) : "— not verified —"}</strong></div>
-      ${ht.leftoverForFine > 0.004 ? `
-        <div style="margin-top:10px;padding:10px 12px;border-radius:10px;background:rgba(16,185,129,0.12);border:1px solid rgba(16,185,129,0.35)">
-          <strong style="color:#34d399">✓ Track found — leftover for Fine ${fmtMoney(ht.leftoverForFine)}</strong>
-          <p style="margin:4px 0 0;font-size:0.8rem;color:var(--text-soft)">Extra cash beyond Main’s story. Fine claims: here you are.</p>
-        </div>` : ""}
-    </div>
-    <div class="section-box unpaid-borrows-box ${unpaidForRows.length ? "" : "borrows-empty"}">
-      <div class="section-head">
-        <h3 class="section-title">Fine money took for expense — expect return</h3>
-        <span class="pill ${unpaidForRows.length ? "amber" : "emerald"}">${unpaidForRows.length ? fmtMoney(ht.mainTookFine) + " out" : "Clear"}</span>
-      </div>
-      ${borrowRowsHtml}
-      <div style="margin-top:10px">
-        <button type="button" class="btn amber" id="btn-cross-borrow">＋ Fine money took for expense / Main took</button>
-      </div>
-    </div>
-  ` : "";
-
+  // Fine: same accountability equation, Fine-only numbers
+  const fineTrackHtml = board === "fine" ? accountabilityCardHtml : "";
   const borrowsHtml = board === "main" ? handoverTrackHtml : fineTrackHtml;
 
   // Visual money flow — active board sits in the middle (see money-flow.js)
@@ -646,22 +663,13 @@ export function renderDashboard(container) {
           ? "Handover note to Principal..."
           : "Person / Teacher name holding advance...";
 
-  const fineLentList = unpaidBorrows.filter(b => b.source === "fine");
-  const fineLentTotal = fineLentList.reduce((s, b) => s + (Number(b.amount) || 0), 0);
-  // Real expenses recorded on the Fine board (kept separate from Main)
-  const fineBoardExpenses = (state.entries || []).filter(
-    e => e.board === "fine" && e.type === "expense" && !e.deletedAt && !e.closedId && !e.reimbursedAt
-  );
-  const fineExpenseTotal = Math.round(fineBoardExpenses.reduce((s, e) => s + (Number(e.amount) || 0), 0) * 100) / 100;
-  const fineOutTotal = Math.round((fineLentTotal + fineExpenseTotal) * 100) / 100;
-  // Secondary Fine accounts (separate totals by reason — still Fine rules: collect + lend only)
+  // Secondary Fine cards stay on Fine only — collect/remove; no loan to Main (boards fully separate)
   const secondaryFinePools = (state.holdingPools || []).filter(p => !p.deletedAt && !p.closedAt && p.kind === "secondaryFine");
   const secFineStats = pool => {
     const items = (pool.items || []).filter(i => !i.deletedAt);
     const totalIn = items.filter(i => i.kind !== "out").reduce((s, i) => s + (Number(i.amount) || 0), 0);
     const totalOut = items.filter(i => i.kind === "out").reduce((s, i) => s + (Number(i.amount) || 0), 0);
-    const lent = unpaidBorrows.filter(b => b.sourcePoolId === pool.id).reduce((s, b) => s + (Number(b.amount) || 0), 0);
-    return { totalIn, totalOut, balance: Math.round((totalIn - totalOut) * 100) / 100, lent };
+    return { totalIn, totalOut, balance: Math.round((totalIn - totalOut) * 100) / 100 };
   };
   const secondaryFinesHtml = board === "fine" ? `
     <div class="section-box" style="border-color:rgba(251,191,36,0.45);background:rgba(251,191,36,0.06);margin-bottom:14px">
@@ -670,11 +678,10 @@ export function renderDashboard(container) {
         <button type="button" class="btn sm amber" id="btn-new-sec-fine">+ Add Fine card</button>
       </div>
       <p style="margin:0 0 10px;font-size:0.8rem;color:var(--text-soft)">
-        Optional cards on this Fine board — only if you need another total for a reason. Not a separate Fine system.
-        Remove = soft-delete (Archive → Restore). Every edit stays in history.
+        Optional cards on this Fine board only. Not linked to Main. Remove = soft-delete (Archive → Restore).
       </p>
       ${secondaryFinePools.length === 0 ? `
-        <p style="margin:0;font-size:0.83rem;color:var(--text-dim)">No extra cards. Add one only when you need a separate total.</p>
+        <p style="margin:0;font-size:0.83rem;color:var(--text-dim)">No extra cards. Add one only when you need a separate Fine total.</p>
       ` : `
         <div class="sec-fine-grid">
           ${secondaryFinePools.map(p => {
@@ -687,13 +694,9 @@ export function renderDashboard(container) {
                 <span class="pill amber">${fmtMoney(st.balance)}</span>
               </div>
               ${p.reason ? `<div class="sec-fine-reason">${esc(p.reason)}</div>` : ""}
-              <div class="sec-fine-meta">
-                Collected ${fmtMoney(st.totalIn)}
-                ${st.lent > 0 ? ` · Lent to Main ${fmtMoney(st.lent)}` : ""}
-              </div>
+              <div class="sec-fine-meta">Collected ${fmtMoney(st.totalIn)}</div>
               <div class="sec-fine-actions">
                 <button type="button" class="btn sm primary sec-fine-collect" data-id="${esc(p.id)}">+ Collect</button>
-                <button type="button" class="btn sm sec-fine-loan" data-id="${esc(p.id)}" title="Loan this Fine cash to Main">⇄ Loan to Main</button>
                 <button type="button" class="btn sm rose sec-fine-remove" data-id="${esc(p.id)}" title="Soft-delete — restore from Archive">Remove</button>
               </div>
             </div>`;
@@ -702,64 +705,32 @@ export function renderDashboard(container) {
       `}
     </div>
   ` : "";
-  const fineLeft = Math.round(((metrics.collection || 0) - fineLentTotal - fineExpenseTotal) * 100) / 100;
+  // Fine board stand-alone summary (no Main connection)
+  const fineLeft = Math.round((metrics.availableBalance || 0) * 100) / 100;
   const fineSimpleHtml = board === "fine" ? `
     <div class="section-box" style="border-color:rgba(245,158,11,0.4);background:rgba(245,158,11,0.07)">
       <div class="section-head">
-        <h3 class="section-title">Main Fine — total & left</h3>
-        <span class="pill amber">Primary Fine (separate from Main)</span>
+        <h3 class="section-title">Fine board — total & left</h3>
+        <span class="pill amber">Completely separate from Main</span>
       </div>
       <p style="margin:0 0 12px;font-size:0.84rem;color:var(--text-soft);line-height:1.5">
-        Fine money is <strong>completely separate</strong> from Main. Physical Fine cash is counted on its own drawer.
-        You can record <strong>expenses from Fine</strong> here, or loan Fine cash to Main. Later you can move Fine expenses to Main and restore Fine balance.
+        Fine is its <strong>own full board</strong>: collection, expenses, handover to Principal, and advances — same tools as Main, zero link to Main money or Main history.
       </p>
       <div class="data-health-grid" style="margin-bottom:10px">
-        <div class="health-tile"><span>Fine total (collected)</span><strong style="color:#fbbf24">${fmtMoney(metrics.collection)}</strong></div>
-        <div class="health-tile"><span>Fine board expenses</span><strong style="color:#fb7185">${fmtMoney(fineExpenseTotal)}</strong></div>
-        <div class="health-tile"><span>Lent to Main (unpaid)</span><strong style="color:#fb7185">${fmtMoney(fineLentTotal)}</strong></div>
-        <div class="health-tile"><span>How much left</span><strong style="color:#34d399">${fmtMoney(fineLeft)}</strong></div>
+        <div class="health-tile"><span>Collected</span><strong style="color:#fbbf24">${fmtMoney(metrics.collection)}</strong></div>
+        <div class="health-tile"><span>Expenses</span><strong style="color:#fb7185">${fmtMoney(metrics.expenses)}</strong></div>
+        <div class="health-tile"><span>Handed to Principal</span><strong style="color:#fb7185">${fmtMoney(metrics.handedOverTotal || 0)}</strong></div>
+        <div class="health-tile"><span>Given out (outstanding)</span><strong style="color:#fb7185">${fmtMoney(metrics.stillToGetBack || 0)}</strong></div>
+        <div class="health-tile"><span>Still with me</span><strong style="color:#34d399">${fmtMoney(fineLeft)}</strong></div>
         <div class="health-tile"><span>Physical Fine (counted)</span><strong>${fineV.physical != null ? fmtMoney(fineV.physical) : "— not verified —"}</strong></div>
-        <div class="health-tile"><span>Expected in Fine drawer</span><strong>${fmtMoney(fineV.expected)}</strong></div>
       </div>
       <div style="padding:10px 12px;border-radius:10px;background:rgba(245,158,11,0.12);border:1px solid rgba(245,158,11,0.35);margin-bottom:10px;font-size:0.88rem">
-        <strong>Fine total</strong> ${fmtMoney(metrics.collection)}
-        &nbsp;−&nbsp; <strong>expenses</strong> ${fmtMoney(fineExpenseTotal)}
-        &nbsp;−&nbsp; <strong>lent to Main</strong> ${fmtMoney(fineLentTotal)}
+        <strong>Collected</strong> ${fmtMoney(metrics.collection)}
+        &nbsp;−&nbsp; <strong>expenses</strong> ${fmtMoney(metrics.expenses)}
+        &nbsp;−&nbsp; <strong>handed over</strong> ${fmtMoney(metrics.handedOverTotal || 0)}
+        &nbsp;−&nbsp; <strong>given out</strong> ${fmtMoney(metrics.stillToGetBack || 0)}
         &nbsp;=&nbsp; <strong style="color:#34d399">left ${fmtMoney(fineLeft)}</strong>
       </div>
-      ${fineBoardExpenses.length ? `
-        <div style="font-size:0.82rem;color:var(--text-soft);margin-bottom:10px">
-          <strong style="color:var(--rose)">Fine board expenses (not yet moved to Main)</strong>
-          <ul style="margin:6px 0 0;padding-left:18px">
-            ${fineBoardExpenses.slice(0, 12).map(e => `<li>
-              ${fmtMoney(e.amount)} · ${esc(e.category || e.note || "Expense")} · ${esc(e.date || "")}
-              <span class="pill rose" style="margin-left:6px">from Fine</span>
-            </li>`).join("")}
-            ${fineBoardExpenses.length > 12 ? `<li>…and ${fineBoardExpenses.length - 12} more</li>` : ""}
-          </ul>
-          <button type="button" class="btn amber" id="btn-transfer-fine-expenses" style="margin-top:10px">
-            ⇄ Move Fine expenses to Main &amp; restore Fine (${fmtMoney(fineExpenseTotal)})
-          </button>
-          <p style="margin:6px 0 0;font-size:0.78rem;color:var(--text-dim)">Creates matching Main expenses and restores Fine balance by the same total. Boards stay separate in the ledger.</p>
-        </div>
-      ` : ""}
-      ${fineLentList.length ? `
-        <div style="font-size:0.82rem;color:var(--text-soft)">
-          <strong style="color:var(--amber)">Fine money lent to Main (expect return)</strong>
-          <ul style="margin:6px 0 0;padding-left:18px">
-            ${fineLentList.map(b => {
-              const exp = b.linkedExpenseId ? (state.entries || []).find(e => e.id === b.linkedExpenseId && !e.deletedAt) : null;
-              return `<li>
-                Fine ${fmtMoney(b.amount)} → Main
-                ${exp ? `(expense: ${esc(exp.category || "Expense")} ${fmtMoney(exp.amount)})` : ""}
-                ${b.purpose ? " · " + esc(b.purpose) : ""}
-                ${b.holder ? " · " + esc(b.holder) : ""}
-                <span class="pill rose" style="margin-left:6px">unpaid</span>
-              </li>`;
-            }).join("")}
-          </ul>
-        </div>
-      ` : (!fineBoardExpenses.length ? `<p style="margin:0;font-size:0.82rem;color:var(--text-dim)">No Fine expenses or loans yet. Use − Expense above for Fine spending, or “Loan on Main from Fine” when Main takes Fine cash.</p>` : "")}
     </div>
     ${secondaryFinesHtml}
   ` : "";
@@ -783,9 +754,9 @@ export function renderDashboard(container) {
       <form id="inline-quick-form" class="inline-entry-row">
         <select id="ie-type" class="ie-type" aria-label="Entry Type">
           <option value="income" ${quickMode === "income" ? "selected" : ""}>+ Collection (Income)</option>
-          <option value="expense" ${quickMode === "expense" ? "selected" : ""}>− Expense / Voucher${board === "fine" ? " (from Fine)" : ""}</option>
-          ${board === "fine" ? "" : `<option value="principal" ${quickMode === "principal" ? "selected" : ""}>⇄ Handover Principal</option>`}
-          ${board === "fine" ? "" : `<option value="hold" ${quickMode === "hold" ? "selected" : ""}>⏳ Give Out / Advance</option>`}
+          <option value="expense" ${quickMode === "expense" ? "selected" : ""}>− Expense / Voucher</option>
+          <option value="principal" ${quickMode === "principal" ? "selected" : ""}>⇄ Handover Principal</option>
+          <option value="hold" ${quickMode === "hold" ? "selected" : ""}>⏳ Give Out / Advance</option>
         </select>
 
         <input type="number" step="0.01" min="0.01" id="ie-amt" class="ie-amt" placeholder="Amount (৳)" required autocomplete="off">
@@ -810,7 +781,7 @@ export function renderDashboard(container) {
           <option value="bank">Bank Account</option>
         </select>
 
-        ${quickMode === "hold" && board === "main" ? `
+        ${quickMode === "hold" ? `
         <select id="ie-adv-kind" class="ie-cat" aria-label="Advance type" title="What kind of advance">
           <option value="expectReturn">1) Expect full return (not expense)</option>
           <option value="forExpense">2) Full expense now — will NOT come back</option>
@@ -968,33 +939,24 @@ export function renderDashboard(container) {
       versions: []
     };
 
-    // Fine board: income + expense allowed (kept separate from Main). Principal/hold stay Main-only.
-    if (board === "fine" && quickMode !== "income" && quickMode !== "expense") {
-      showToast("On Fine board use Collection or Expense. For Main taking Fine cash, use “Loan on Main from Fine”.", "error");
-      return;
-    }
+    // Main and Fine are full peer boards — same entry types, zero cross-board link
     if (quickMode === "income") {
       baseEntry.type = "income";
       baseEntry.functionId = `${board}-fn-income`;
       baseEntry.session = document.getElementById("ie-sess")?.value || sessions[0];
-      baseEntry.category = document.getElementById("ie-cat")?.value || feeCats[0] || "General Collection";
+      baseEntry.category = document.getElementById("ie-cat")?.value || feeCats[0] || (board === "fine" ? "General Fine" : "General Collection");
       baseEntry.note = note || baseEntry.category;
     } else if (quickMode === "expense") {
       baseEntry.type = "expense";
       baseEntry.functionId = `${board}-fn-expenses`;
       baseEntry.category = document.getElementById("ie-cat")?.value || expCats[0] || "Photocopy";
       baseEntry.note = note || baseEntry.category;
-      if (board === "fine") baseEntry.fromFine = true;
     } else if (quickMode === "principal") {
       baseEntry.type = "principal";
       baseEntry.functionId = `${board}-fn-principal`;
       baseEntry.sourceChannel = channel;
       baseEntry.note = note || "Handed over to Principal";
     } else {
-      if (board === "fine") {
-        showToast("On Fine board use Collection or Expense. For Main taking Fine cash, use “Loan on Main from Fine”.", "error");
-        return;
-      }
       baseEntry.type = "change";
       baseEntry.changeTarget = "hold";
       baseEntry.functionId = `${board}-fn-hold`;
@@ -1005,7 +967,6 @@ export function renderDashboard(container) {
       baseEntry.handoverKind = advKind;
       baseEntry.expectReturn = advKind === "expectReturn";
       baseEntry.forExpense = advKind === "forExpense" || advKind === "expensePartial";
-      // Full expense now: count as expense the moment you give
       if (advKind === "forExpense") {
         const spentAmt = Math.round(amt * 100) / 100;
         baseEntry.returns = [{
@@ -1079,20 +1040,10 @@ export function renderDashboard(container) {
     };
   });
 
-  // —— Cross-pool borrow modal ——
-  const borrowBtn = document.getElementById("btn-cross-borrow");
-  if (borrowBtn) {
-    borrowBtn.onclick = () => openCrossPoolBorrowModal(() => renderDashboard(container));
-  }
+  // Fine ↔ Main loans removed — boards are fully separate. Team/temp borrows stay available if UI is shown.
   const loanCardAdd = document.getElementById("btn-loan-card-add");
   if (loanCardAdd) {
     loanCardAdd.onclick = () => openCrossPoolBorrowModal(() => renderDashboard(container));
-  }
-
-  // —— Move Fine expenses to Main and restore Fine balance ——
-  const transferFineExpBtn = document.getElementById("btn-transfer-fine-expenses");
-  if (transferFineExpBtn) {
-    transferFineExpBtn.onclick = () => openTransferFineExpensesModal(() => renderDashboard(container));
   }
 
   // —— Secondary Fine accounts (separate Fine by reason) ——
@@ -1102,9 +1053,6 @@ export function renderDashboard(container) {
   }
   container.querySelectorAll(".sec-fine-collect").forEach(btn => {
     btn.onclick = () => openSecondaryFineCollectModal(btn.dataset.id, () => renderDashboard(container));
-  });
-  container.querySelectorAll(".sec-fine-loan").forEach(btn => {
-    btn.onclick = () => openCrossPoolBorrowModal(() => renderDashboard(container), btn.dataset.id);
   });
   container.querySelectorAll(".sec-fine-remove").forEach(btn => {
     btn.onclick = () => {
@@ -1271,131 +1219,6 @@ export function renderDashboard(container) {
 }
 
 /**
- * Move unreimbursed Fine-board expenses onto Main and restore Fine.
- * - Marks each Fine expense reimbursed (still visible in history)
- * - Adds matching Main expense entries (Main pays)
- * - Adds Fine income "Restored from Main" so Fine balance comes back
- * Boards stay separate; only the economic cost moves to Main.
- */
-function openTransferFineExpensesModal(onDone) {
-  const fineExps = (state.entries || []).filter(
-    e => e.board === "fine" && e.type === "expense" && !e.deletedAt && !e.closedId && !e.reimbursedAt
-  );
-  const total = Math.round(fineExps.reduce((s, e) => s + (Number(e.amount) || 0), 0) * 100) / 100;
-  if (!(total > 0) || !fineExps.length) {
-    showToast("No Fine expenses to move", "info");
-    return;
-  }
-  const listHtml = fineExps.map(e =>
-    `<li>${fmtMoney(e.amount)} · ${esc(e.category || e.note || "Expense")} · ${esc(e.date || "")}</li>`
-  ).join("");
-
-  openModal(`
-    <div class="section-head">
-      <h3 class="section-title">Move Fine expenses to Main</h3>
-      <button type="button" class="btn sm" data-close-modal>✕</button>
-    </div>
-    <div style="display:flex;flex-direction:column;gap:12px;padding:4px 0 8px">
-      <p style="margin:0;font-size:0.85rem;color:var(--text-soft)">
-        Total <strong>${fmtMoney(total)}</strong> from <strong>${fineExps.length}</strong> Fine expense(s).
-        Main will record the same expenses; Fine balance is restored by that amount. Boards stay separate in the ledger.
-      </p>
-      <ul style="margin:0;padding-left:18px;font-size:0.82rem;color:var(--text-soft);max-height:180px;overflow:auto">${listHtml}</ul>
-      <label>Channel for Main expense &amp; Fine restore
-        <select id="tfe-channel">
-          <option value="cash">Hand Cash</option>
-          <option value="mobile">Mobile (bKash/Nagad)</option>
-          <option value="bank">Bank Account</option>
-        </select>
-      </label>
-      <label>Note (optional)
-        <input type="text" id="tfe-note" placeholder="e.g. Reimbursed Fine expenses from Main">
-      </label>
-      <div style="display:flex;gap:8px;justify-content:flex-end;margin-top:8px">
-        <button type="button" class="btn" data-close-modal>Cancel</button>
-        <button type="button" class="btn primary" id="tfe-confirm">Move to Main &amp; restore Fine</button>
-      </div>
-    </div>
-  `);
-
-  document.querySelectorAll("[data-close-modal]").forEach(b => {
-    b.onclick = () => closeModal();
-  });
-  document.getElementById("tfe-confirm").onclick = () => {
-    const channel = document.getElementById("tfe-channel")?.value || "cash";
-    const noteExtra = (document.getElementById("tfe-note")?.value || "").trim();
-    const nowIso = new Date().toISOString();
-    const day = todayStr();
-    const groupId = uid("TFE");
-
-    for (const fe of fineExps) {
-      const amt = Math.round((Number(fe.amount) || 0) * 100) / 100;
-      if (!(amt > 0)) continue;
-
-      // 1) Mark Fine expense reimbursed (keeps history; engine skips it for open totals via reimbursedAt)
-      pushVersion(fe, "before move to Main");
-      fe.reimbursedAt = nowIso;
-      fe.reimbursedGroupId = groupId;
-      fe.updatedAt = nowIso;
-
-      // 2) Main expense (Main bears the cost)
-      const mainExp = {
-        id: uid("TX"),
-        board: "main",
-        type: "expense",
-        functionId: "main-fn-expenses",
-        amount: amt,
-        channel,
-        category: fe.category || "From Fine",
-        note: noteExtra
-          ? `${noteExtra} · was Fine: ${fe.note || fe.category || "Expense"}`
-          : `Moved from Fine · ${fe.note || fe.category || "Expense"}`,
-        date: day,
-        createdAt: nowIso,
-        updatedAt: nowIso,
-        deletedAt: null,
-        versions: [],
-        fromFineExpenseId: fe.id,
-        transferGroupId: groupId
-      };
-      state.entries.unshift(mainExp);
-
-      // 3) Fine income restore (puts money back on Fine board)
-      const fineRestore = {
-        id: uid("TX"),
-        board: "fine",
-        type: "income",
-        functionId: "fine-fn-income",
-        amount: amt,
-        channel,
-        category: "Restored from Main",
-        note: noteExtra
-          ? `${noteExtra} · restored after expense moved to Main`
-          : `Restored from Main · was expense ${fe.category || fe.note || ""}`,
-        date: day,
-        createdAt: nowIso,
-        updatedAt: nowIso,
-        deletedAt: null,
-        versions: [],
-        restoresFineExpenseId: fe.id,
-        transferGroupId: groupId
-      };
-      state.entries.unshift(fineRestore);
-    }
-
-    commit(
-      "Moved Fine expenses to Main",
-      `${fineExps.length} items · restored Fine ${fmtMoney(total)}`,
-      "fine",
-      { entityType: "transferFineExpenses", entityId: groupId, after: { total, count: fineExps.length } }
-    );
-    closeModal();
-    showToast(`Fine restored ${fmtMoney(total)}; Main now carries those expenses`);
-    if (typeof onDone === "function") onDone();
-  };
-}
-
-/**
  * Modal: Main uses Fine / Team cash for a Main expense.
  * Records (1) unpaid borrow IOU so Fine still “owns” the money until repaid,
  * and optionally (2) the Main expense in the same step so nothing is lost.
@@ -1415,19 +1238,16 @@ function openCrossPoolBorrowModal(onDone, presetSource = null) {
 
   openModal(`
     <div class="section-head">
-      <h3 class="section-title">＋ Main took Fine / Team cash</h3>
+      <h3 class="section-title">＋ Main took Team / Temp cash</h3>
       <button type="button" class="btn sm" data-close-modal>✕</button>
     </div>
     <form id="cross-borrow-form" style="display:flex;flex-direction:column;gap:12px;padding:4px 0 8px">
       <p style="margin:0;font-size:0.85rem;color:var(--text-soft)">
-        Main takes cash from <strong>Primary Fine</strong>, a <strong>Second Fine</strong>, or <strong>Team / Temp</strong>.
-        Loan on Main works even if Main income is ৳0. Source still owns the money until returned — no Fine expense.
+        Main can take cash from <strong>Team / Temp</strong> pools only. Fine money is completely separate and cannot be loaned to Main.
       </p>
       <label>Cash came from (loan source)
         <select id="cb-source" required>
-          <option value="fine" ${!presetSource ? "selected" : ""}>🟠 Primary Fine Cash</option>
-          ${secOpts}
-          ${teamOpts || (!secOpts ? '<option value="temporary">🟣 Temporary (no open teams)</option>' : "")}
+          ${teamOpts || '<option value="temporary">🟣 Temporary</option>'}
         </select>
       </label>
       <label>Loan amount (৳) — even 0.01 is OK
@@ -1475,22 +1295,23 @@ function openCrossPoolBorrowModal(onDone, presetSource = null) {
   document.getElementById("cross-borrow-form").onsubmit = ev => {
     ev.preventDefault();
     const rawSource = document.getElementById("cb-source").value;
-    let source = rawSource;
+    let source = "temporary";
     let sourcePoolId = null;
-    let sourceLabel = "Fine Cash";
+    let sourceLabel = "Temporary";
+    // Fine is never a loan source — Main and Fine stay fully separate
     if (rawSource === "fine") {
-      source = "fine";
-      sourceLabel = "Fine Cash";
-    } else if (rawSource.startsWith("hold:")) {
+      showToast("Fine cannot be loaned to Main — boards are completely separate", "error");
+      return;
+    }
+    if (rawSource.startsWith("hold:")) {
       sourcePoolId = rawSource.slice(5);
       const hp = (state.holdingPools || []).find(p => p.id === sourcePoolId);
       if (hp?.kind === "secondaryFine") {
-        source = "temporary"; // tracked via sourcePoolId; label shows Second Fine
-        sourceLabel = `Second Fine: ${hp.title || hp.name || "Fine"}`;
-      } else {
-        source = "temporary";
-        sourceLabel = hp ? `Team: ${hp.name || hp.title || "Pool"}` : "Temporary";
+        showToast("Fine cards cannot be loaned to Main — boards are completely separate", "error");
+        return;
       }
+      source = "temporary";
+      sourceLabel = hp ? `Team: ${hp.name || hp.title || "Pool"}` : "Temporary";
     } else {
       source = "temporary";
       sourceLabel = "Temporary";

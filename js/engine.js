@@ -645,17 +645,16 @@ export function expectedPhysicalCash(pool) {
   const unpaidBorrows = (state.crossPoolBorrows || []).filter(b => !b.deletedAt && b.status === "UNPAID");
   if (pool === "main") {
     const m = computeBoardMetrics("main");
+    // Team/temp only — Fine never lends to Main
     const borrowedIn = unpaidBorrows
-      .filter(b => b.destination === "main")
+      .filter(b => b.destination === "main" && b.source !== "fine" && !(b.sourcePoolId && ((state.holdingPools || []).find(p => p.id === b.sourcePoolId)?.kind === "secondaryFine")))
       .reduce((s, b) => s + (Number(b.amount) || 0), 0);
     return Math.round((m.cashInHand + borrowedIn) * 100) / 100;
   }
   if (pool === "fine") {
+    // Fine is fully separate — expected cash is Fine board cash only
     const m = computeBoardMetrics("fine");
-    const lentOut = unpaidBorrows
-      .filter(b => b.source === "fine")
-      .reduce((s, b) => s + (Number(b.amount) || 0), 0);
-    return Math.round((m.cashInHand - lentOut) * 100) / 100;
+    return Math.round((m.cashInHand) * 100) / 100;
   }
   // Per-team holding pool: pool key format "hold:<poolId>"
   if (typeof pool === "string" && pool.startsWith("hold:")) {
@@ -881,7 +880,8 @@ export function computeMissingMoneyTrace(board) {
   // Money that is NOT missing — it exists, just not in the drawer.
   const notMissing = [];
   if (m.stillToGetBack > 0) notMissing.push({ label: "Given out — people still owe you", amount: m.stillToGetBack });
-  if (lent > 0) notMissing.push({ label: "Lent to Main (unpaid borrow)", amount: lent });
+  // Fine ↔ Main loans removed from product rules; team/temp only
+  if (lent > 0 && board !== "fine") notMissing.push({ label: "Lent out (unpaid team/temp borrow)", amount: lent });
   if (m.pendingStudent > 0) notMissing.push({ label: "Change you still owe students", amount: m.pendingStudent });
   if (m.pendingPrincipal > 0) notMissing.push({ label: "Change you still owe the principal", amount: m.pendingPrincipal });
 
@@ -924,18 +924,7 @@ export function computeMissingMoneyTrace(board) {
     const where = since ? `Cash last matched on ${new Date(since).toLocaleDateString()}, so only the ${n} cash movement${n === 1 ? "" : "s"} since then can explain the ${fmtMoney(missing)}.` : `No earlier count matched, so all ${n} cash movement${n === 1 ? "" : "s"} are suspects.`;
     const found = base.exact.length ? ` ${base.exact.length} entr${base.exact.length === 1 ? "y has" : "ies have"} exactly this amount — check ${base.exact.length === 1 ? "it" : "them"} first.` : base.pairs.length ? " Two entries add up to exactly this amount." : "";
     base.verdict = where + found;
-    // Fine board: missing cash is often money Main already took — point to open loans
-    if (board === "fine" && lent > 0) {
-      base.hints.unshift({
-        tone: "warn",
-        text: `Fine has ${fmtMoney(lent)} already recorded as took for expense / lent to Main (unpaid). That money is not in the Fine drawer — it is still Fine’s until returned. Use “Fine money took for expense” if more was taken without a loan entry.`
-      });
-    } else if (board === "fine") {
-      base.hints.unshift({
-        tone: "warn",
-        text: "Fine has no own expenses. If Fine cash was took for expense, record “Fine money took for expense” so Fine shows the took amount and how much is left. Physical Fine stays separate from Main."
-      });
-    }
+    // Fine is a full separate board — same missing-cash checks as Main
   } else if (!base.verdict) base.verdict = base.hints[0]?.text || "";
   return base;
 }
@@ -1056,26 +1045,23 @@ export function computeHandoverTrack() {
     }
   }
 
-  // Fine track: collection + main took + physical
+  // Fine track: Fine-only (no Main-took). Expected = Fine cash position from Fine entries.
   const fineCollected = fine.collection || 0;
-  const fineExpectedDrawer = Math.round((fineCollected - mainTookFine) * 100) / 100;
+  const fineExpectedDrawer = Math.round((fine.cashInHand != null ? fine.cashInHand : fine.availableBalance || 0) * 100) / 100;
   let fineStatus = "ok";
-  let fineMessage = "Fine track clear.";
+  let fineMessage = "Fine is separate from Main — track Fine entries only.";
   if (physicalFine != null) {
     const fineDiff = Math.round((physicalFine - fineExpectedDrawer) * 100) / 100;
     if (fineDiff < -0.004) {
       fineStatus = "short";
-      fineMessage = `Fine drawer short ${fmtMoney(Math.abs(fineDiff))}. Open Main-took: ${fmtMoney(mainTookFine)}.`;
+      fineMessage = `Fine drawer short ${fmtMoney(Math.abs(fineDiff))} vs Fine records.`;
     } else if (fineDiff > 0.004) {
       fineStatus = "surplus";
-      fineMessage = `Fine drawer has extra ${fmtMoney(fineDiff)} — track as found / confirm source.`;
+      fineMessage = `Fine drawer has extra ${fmtMoney(fineDiff)} — check unrecorded Fine collection.`;
     } else {
       fineStatus = "ok";
-      fineMessage = "Fine track matched — collection and Main-took explained.";
+      fineMessage = "Fine track matched (Fine-only).";
     }
-  } else if (mainTookFine > 0.004) {
-    fineStatus = "tracking";
-    fineMessage = `Main took ${fmtMoney(mainTookFine)} from Fine — expect return. Verify Fine cash when ready.`;
   }
 
   return {

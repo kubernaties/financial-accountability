@@ -176,12 +176,21 @@ export function renderLedger(container) {
   container.querySelectorAll("[data-del]").forEach(b => {
     b.onclick = () => {
       const tx = state.entries.find(x => x.id === b.dataset.del);
-      if (!tx || !confirm(`Delete this ${tx.type} entry of ${fmtMoney(tx.amount)}?`)) return;
+      if (!tx || !confirm(`Delete this ${tx.type} entry of ${fmtMoney(tx.amount)}?\n\nIt is never permanently removed — restore from History / Archive anytime.`)) return;
+      const snapBefore = {
+        id: tx.id, board: tx.board, type: tx.type, amount: tx.amount,
+        date: tx.date, note: tx.note, category: tx.category, channel: tx.channel
+      };
       pushVersion(tx, "delete");
       tx.deletedAt = new Date().toISOString();
       tx.updatedAt = tx.deletedAt;
-      commit("Deleted entry", `${tx.type} ${fmtMoney(tx.amount)}`, board, { entityType: "transaction", entityId: tx.id });
-      showToast("Entry moved to trash");
+      commit("Deleted entry", `${tx.board || board} · ${tx.type} ${fmtMoney(tx.amount)}`, tx.board || board, {
+        entityType: "transaction",
+        entityId: tx.id,
+        before: snapBefore,
+        after: { ...snapBefore, deletedAt: tx.deletedAt }
+      });
+      showToast("Entry moved to trash — full history kept");
       renderLedger(container);
     };
   });
